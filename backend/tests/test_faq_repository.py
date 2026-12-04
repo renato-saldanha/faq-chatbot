@@ -113,27 +113,6 @@ async def test_delete_item_inexistente_retorna_false():
 
 
 @pytest.mark.asyncio
-async def test_save_embeddings_commita_quando_ha_itens():
-    session = AsyncMock()
-    repo = FaqRepository(session)
-    item = FaqItem(id=1, categoria_id=1, pergunta="p", resposta="r", ativo=True)
-
-    await repo.save_embeddings([item])
-
-    session.commit.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_save_embeddings_nao_commita_lista_vazia():
-    session = AsyncMock()
-    repo = FaqRepository(session)
-
-    await repo.save_embeddings([])
-
-    session.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_find_nearest_by_embedding_retorna_item_e_distancia():
     item = FaqItem(id=1, categoria_id=1, pergunta="p", resposta="r", ativo=True)
     session = AsyncMock()

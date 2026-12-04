@@ -125,3 +125,91 @@ async def test_ordena_resposta_por_index() -> None:
     batch = await generator.generate(textos)
 
     assert batch.vetores == tuple(_vetor(t) for t in textos)
+
+
+# --- contra o dublê HTTP da API (o mesmo caminho do backend real: SDK -> OPENAI_BASE_URL) ---
+
+
+def _gerador_contra(stub, monkeypatch: pytest.MonkeyPatch) -> EmbeddingBatchGenerator:
+    from app.api import _deps
+
+    monkeypatch.setenv("OPENAI_BASE_URL", stub.base_url)
+    monkeypatch.setattr(
+        _deps, "get_settings", lambda: SimpleNamespace(openai_api_key="sk-test-stub", openai_model=MODELO)
+    )
+    _deps.get_openai_client.cache_clear()
+    _deps.get_embedding_generator.cache_clear()
+    try:
+        return _deps.get_embedding_generator()
+    finally:
+        _deps.get_openai_client.cache_clear()
+        _deps.get_embedding_generator.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_dubla_tres_textos_num_lote_com_a_ordem_preservada(stub_factory, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = stub_factory()
+    gerador = _gerador_contra(stub, monkeypatch)
+    textos = ["qual o prazo de entrega", "como recupero minha senha", "qual o prazo de entrega"]
+
+    batch = await gerador.generate(textos)
+
+    assert batch.modelo == MODELO
+    assert len(batch.vetores) == 3
+    assert all(len(v) == DIM for v in batch.vetores)
+    assert batch.vetores[0] == batch.vetores[2]
+    assert batch.vetores[0] != batch.vetores[1]
+    assert [r["input"] for r in stub.requests()] == [textos]
+
+
+@pytest.mark.asyncio
+async def test_dubla_150_textos_viram_dois_lotes_consecutivos(stub_factory, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = stub_factory()
+    gerador = _gerador_contra(stub, monkeypatch)
+    textos = [f"texto {i:03d}" for i in range(1, 151)]
+
+    batch = await gerador.generate(textos)
+
+    assert [r["input"] for r in stub.requests()] == [textos[:100], textos[100:]]
+    assert batch.textos == tuple(textos)
+    assert len(batch.vetores) == 150
+
+
+@pytest.mark.asyncio
+async def test_dubla_lote_concluido_e_entregue_antes_da_falha_do_seguinte(
+    stub_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = stub_factory(fail_from_call=2, fail_status=500)
+    gerador = _gerador_contra(stub, monkeypatch)
+    textos = [f"texto {i:03d}" for i in range(1, 151)]
+    entregues: list[EmbeddingBatch] = []
+
+    with pytest.raises(APIError):
+        async for lote in gerador.iter_batches(textos):
+            entregues.append(lote)
+
+    assert len(entregues) == 1
+    assert entregues[0].textos == tuple(textos[:100])
+    assert all(len(v) == DIM for v in entregues[0].vetores)
+
+
+@pytest.mark.asyncio
+async def test_dubla_lista_vazia_nao_chama_a_api(stub_factory, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = stub_factory()
+    gerador = _gerador_contra(stub, monkeypatch)
+
+    batch = await gerador.generate([])
+
+    assert batch == EmbeddingBatch(modelo=MODELO, textos=(), vetores=())
+    assert stub.requests() == []
+
+
+@pytest.mark.asyncio
+async def test_fabrica_sem_novas_tentativas(stub_factory, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = stub_factory(fail_from_call=1, fail_status=500)
+    gerador = _gerador_contra(stub, monkeypatch)
+
+    with pytest.raises(APIError):
+        await gerador.generate(["a"])
+
+    assert len(stub.requests()) == 1
