@@ -45,7 +45,9 @@ async def run() -> int:
                 gerados = fim
         except APIError as exc:
             print(f"{gerados} gerados antes da falha; rode de novo para concluir", file=sys.stderr)
-            print(f"Motivo: {type(exc).__name__}: {exc}", file=sys.stderr)
+            status = getattr(exc, "status_code", None)
+            motivo = f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
+            print(f"Motivo: {motivo}", file=sys.stderr)
             return 1
 
     print(f"{gerados} embeddings gerados, {existentes} já existiam")

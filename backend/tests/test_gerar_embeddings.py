@@ -103,9 +103,26 @@ async def test_falha_no_meio_mantem_lotes(
     captura = capsys.readouterr()
     assert codigo == 1
     assert "100 gerados antes da falha; rode de novo para concluir" in captura.err
+    assert "Motivo: APIConnectionError" in captura.err
     assert captura.out == ""
     repositorio.save_embedding_batch.assert_awaited_once()
     assert len(repositorio.save_embedding_batch.await_args.args[0]) == 100
+
+
+@pytest.mark.asyncio
+async def test_falha_http_informa_o_status_sem_a_mensagem_da_api(
+    stub_factory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = stub_factory(fail_from_call=1, fail_status=429, fail_code="api_key_spend_limit_exceeded")
+    _preparar(monkeypatch, [_item(1, "Pergunta?")], stub)
+
+    codigo = await gerar_embeddings.run()
+
+    erro = capsys.readouterr().err
+    assert codigo == 1
+    assert "0 gerados antes da falha; rode de novo para concluir" in erro
+    assert "Motivo: RateLimitError (HTTP 429)" in erro
+    assert "simulated failure" not in erro
 
 
 @pytest.mark.asyncio
