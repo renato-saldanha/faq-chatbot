@@ -17,3 +17,15 @@ def test_cors_origins_aceita_lista_separada_por_virgula():
     settings = Settings(cors_origins="https://a.example, https://b.example")
 
     assert settings.cors_origins_list == ["https://a.example", "https://b.example"]
+
+
+def test_fallback_similarity_threshold_padrao_e_072(monkeypatch):
+    monkeypatch.delenv("FALLBACK_SIMILARITY_THRESHOLD", raising=False)
+
+    assert Settings(_env_file=None).fallback_similarity_threshold == 0.72
+
+
+def test_fallback_similarity_threshold_vem_da_variavel_de_ambiente(monkeypatch):
+    monkeypatch.setenv("FALLBACK_SIMILARITY_THRESHOLD", "0.65")
+
+    assert Settings(_env_file=None).fallback_similarity_threshold == 0.65

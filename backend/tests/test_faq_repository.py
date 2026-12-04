@@ -172,3 +172,30 @@ async def test_create_categoria():
     assert isinstance(added, Categoria)
     assert added.nome == "Suporte"
     assert added.slug == "suporte"
+
+
+@pytest.mark.asyncio
+async def test_save_embedding_batch_executa_update_e_commita():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_embedding_batch([(1, [0.1, 0.2]), (2, [0.3, 0.4])])
+
+    session.execute.assert_awaited_once()
+    statement, params = session.execute.await_args.args
+    assert str(statement).startswith("UPDATE faq_item SET embedding=")
+    assert len(params) == 2
+    assert sorted(p["alvo_id"] for p in params) == [1, 2]
+    assert {p["alvo_id"]: p["vetor"] for p in params} == {1: [0.1, 0.2], 2: [0.3, 0.4]}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_save_embedding_batch_vazio_nao_toca_sessao():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_embedding_batch([])
+
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
