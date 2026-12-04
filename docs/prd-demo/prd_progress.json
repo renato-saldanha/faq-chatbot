@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "prd_path": "docs/prd-demo/PRD.md",
+  "generated_at": "2026-12-04T18:45:11Z",
+  "features": {
+    "F01": {
+      "name": "Busca semântica na demo",
+      "priority": 1,
+      "wave": 1,
+      "dependencies": [],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F02": {
+      "name": "Cache de embedding por hash",
+      "priority": 3,
+      "wave": 2,
+      "dependencies": [
+        "F01"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F03": {
+      "name": "Sessões e limites de uso por IP",
+      "priority": 1,
+      "wave": 1,
+      "dependencies": [],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F04": {
+      "name": "Detecção de entradas inválidas",
+      "priority": 2,
+      "wave": 2,
+      "dependencies": [
+        "F03"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F05": {
+      "name": "Verificação da demo no ar e documentação",
+      "priority": 1,
+      "wave": 3,
+      "dependencies": [
+        "F01",
+        "F03",
+        "F04"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F06": {
+      "name": "Painel de abuso",
+      "priority": 2,
+      "wave": 3,
+      "dependencies": [
+        "F03",
+        "F04"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F07": {
+      "name": "Proteção da base de FAQ na demo",
+      "priority": 2,
+      "wave": 2,
+      "dependencies": [
+        "F01"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    },
+    "F08": {
+      "name": "Atualização de dependências do frontend",
+      "priority": 2,
+      "wave": 1,
+      "dependencies": [],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "started_at": null,
+      "updated_at": "2026-12-04T18:45:11Z",
+      "completed_at": null
+    }
+  }
+}
