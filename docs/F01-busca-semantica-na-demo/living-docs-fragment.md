@@ -2,7 +2,7 @@
 
 ## Diário
 
-nada
+Ciclos de correção: 1 (sem commit: a correção abortou porque o README é documento vivo); avaliação final: pending — 24 PASS · 1 FAIL · 4 BLOCKED · 0 MANUAL · 0 SKIPPED (eval-report-2026-12-04T21-32-44Z.md)
 
 ## README
 
@@ -27,5 +27,5 @@ nada
 ## Progresso
 
 ```json
-{"status": "implemented", "failure_reason": null}
+{"status": "implemented", "failure_reason": "circuit breaker: same FAIL set across cycles 0 and 1, no PASS delta", "cycles": 1, "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-04T21-32-44Z.md", "completed_at": null}
 ```
