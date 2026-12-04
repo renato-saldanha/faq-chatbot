@@ -23,7 +23,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 ## Funcionalidades
 
 **Chat público**
-- Entende paráfrases e erros de digitação, não só a pergunta escrita igual à cadastrada
+- Entende perguntas escritas de outro jeito, não só iguais à cadastrada: erros de digitação em qualquer backend e paráfrases com o backend `embedding`. A demo pública roda o `fuzzy`, que não resolve paráfrases (veja a [decisão técnica](#decisão-técnica-qual-algoritmo-de-similaridade))
 - Quando não encontra correspondência, responde com uma mensagem padrão e registra a pergunta para análise
 - Limite de 10 perguntas por minuto por IP
 
@@ -121,7 +121,7 @@ docker compose exec backend python -m scripts.eval_similarity
 
 A saída bruta de cada rodada está em [docs/similarity_eval_output.txt](docs/similarity_eval_output.txt).
 
-> A demo pública usa `fuzzy`, para não depender de chave de API nem gerar custo. Paráfrases funcionam melhor rodando localmente com `SIMILARITY_BACKEND=embedding`.
+> A demo pública roda o `fuzzy`, com limiar de 0,65, para não depender de chave de API nem gerar custo. Ele resolve erros de digitação, mas não paráfrases (0 de 5 no gabarito acima). Para testar paráfrases, rode localmente com `SIMILARITY_BACKEND=embedding`.
 
 ## Como rodar localmente
 
