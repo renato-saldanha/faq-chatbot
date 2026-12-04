@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.api import auth, chat, diag, faq, metrics
+from app.api import auth, chat, faq, metrics
 from app.config import get_settings
 from app.rate_limit import limiter
 
@@ -29,7 +29,6 @@ app.include_router(chat.router)
 app.include_router(faq.router)
 app.include_router(metrics.router)
 app.include_router(auth.router)
-app.include_router(diag.router)  # temporária: remover depois do teste do IP na Vercel
 
 
 @app.exception_handler(RateLimitExceeded)
