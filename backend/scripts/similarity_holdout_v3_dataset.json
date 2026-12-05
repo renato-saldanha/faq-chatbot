@@ -1,0 +1,152 @@
+[
+  {
+    "pergunta": "Minha esposa e eu usamos o mesmo e-mail, dá pra criar dois perfis separados na loja?",
+    "faq_pergunta_esperada": "Posso ter mais de uma conta com o mesmo e-mail?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Quero deixar minha conta mais protegida, com um código extra no celular toda vez que eu entrar. Onde configuro isso?",
+    "faq_pergunta_esperada": "Como ativo a verificação em duas etapas?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Errei a senha um monte de vezes e agora não consigo mais entrar, travou tudo",
+    "faq_pergunta_esperada": "Meu login foi bloqueado, o que houve?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Consigo dividir o valor do pedido em várias vezes no cartão?",
+    "faq_pergunta_esperada": "Posso parcelar minha compra?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Preciso da NF do que comprei ontem pra levar na contabilidade da empresa",
+    "faq_pergunta_esperada": "Posso emitir nota fiscal da compra?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Meu cartão não tem limite pra pagar tudo de uma vez, posso rachar o valor do pedido entre dois cartões?",
+    "faq_pergunta_esperada": "É possível pagar com mais de um cartão?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Não quero que minha assinatura renove sozinha no mês que vem, onde desativo?",
+    "faq_pergunta_esperada": "Como cancelo uma assinatura recorrente?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Vocês atendem no sábado? Só tenho tempo de falar com alguém no fim de semana",
+    "faq_pergunta_esperada": "Qual o horário de atendimento?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "O app está mostrando informações antigas, como faço pra apagar os arquivos temporários dele no meu celular?",
+    "faq_pergunta_esperada": "Como limpo o cache do aplicativo?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Abri uma solicitação com vocês semana passada e queria ver se já responderam",
+    "faq_pergunta_esperada": "Como acompanho o status do meu chamado?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Moro perto de uma loja de vocês, posso buscar a compra lá em vez de esperar o correio?",
+    "faq_pergunta_esperada": "É possível retirar o pedido em loja física?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Preciso receber rápido, existe alguma opção de envio mais veloz? Quanto fica a mais?",
+    "faq_pergunta_esperada": "Como funciona a entrega expressa?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Abri a caixa e veio uma capinha azul, eu tinha pedido a preta",
+    "faq_pergunta_esperada": "Recebi um produto errado, o que faço?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Fiz o pedido ontem mas digitei o CEP errado, ainda dá pra corrigir?",
+    "faq_pergunta_esperada": "Posso alterar o endereço de entrega após a compra?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Dá pra experimentar o Premium sem pagar nada antes de assinar?",
+    "faq_pergunta_esperada": "O plano Premium tem período de teste gratuito?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Meu cartão venceu e a mensalidade da assinatura atrasou, vou ficar sem as vantagens enquanto isso?",
+    "faq_pergunta_esperada": "Perco os benefícios se atrasar o pagamento do Premium?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Tô pensando em assinar o plano premium, mas antes queria saber o preço",
+    "faq_pergunta_esperada": "Quais os valores do plano Premium?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Quero ter um arquivo com tudo que a loja guarda sobre mim, tem como pedir?",
+    "faq_pergunta_esperada": "Como faço para baixar uma cópia dos meus dados?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Fico com receio de salvar o número do meu cartão aqui, vocês guardam isso nos servidores?",
+    "faq_pergunta_esperada": "Vocês armazenam os dados do meu cartão de crédito?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Tenho iPhone e queria entrar no site com minha conta da Apple, dá?",
+    "faq_pergunta_esperada": "Posso usar login social (Google/Apple) para acessar minha conta?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Vocês vendem vale-presente para eu dar a um amigo?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Tem desconto para estudante?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Qual a política de garantia dos eletrônicos que vocês vendem?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Qual o peso máximo de uma encomenda que vocês enviam?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Como faço para vender meus próprios produtos aqui na plataforma?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Existe programa de indicação com cupom para quem convidar amigos?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Onde eu coloco o código de um cupom de desconto antes de fechar o carrinho?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "O produto que eu quero está esgotado, vocês avisam quando voltar ao estoque?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Dá para pedir embalagem de presente com um cartão escrito à mão?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Como faço para deixar uma avaliação com fotos de um produto que comprei?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  }
+]

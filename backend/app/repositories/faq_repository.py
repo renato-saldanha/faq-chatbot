@@ -1,8 +1,11 @@
-from sqlalchemy import select
+from collections.abc import Sequence
+from typing import cast
+
+from sqlalchemy import Table, bindparam, delete, func, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Categoria, FaqItem
+from app.models import Categoria, FaqItem, FaqParafrase
 
 
 class FaqRepository:
@@ -34,10 +37,14 @@ class FaqRepository:
         item = await self.get_by_id(faq_item_id)
         if item is None:
             return None
-        if item.pergunta != pergunta:
-            # O embedding é o vetor do texto antigo; zerar faz o backend embedding/hybrid recalcular
-            # na próxima consulta (ensure_embeddings só preenche itens com embedding None).
+        if item.pergunta != pergunta or item.resposta != resposta:
+            # O embedding vem da pergunta seguida da resposta (PRD §6 F01); com o texto antigo ele fica errado.
+            # Zerar faz o backend embedding/hybrid recalcular na próxima consulta (ensure_embeddings só preenche
+            # itens com embedding None).
             item.embedding = None
+            # As paráfrases foram escritas para o texto antigo; com o novo, podem apontar a pergunta errada para o
+            # item. Saem na mesma transação da edição (spec da F01, D21).
+            await self._session.execute(delete(FaqParafrase).where(FaqParafrase.faq_item_id == faq_item_id))
         item.categoria_id = categoria_id
         item.pergunta = pergunta
         item.resposta = resposta
@@ -54,19 +61,63 @@ class FaqRepository:
         await self._session.commit()
         return True
 
-    async def save_embeddings(self, itens: list[FaqItem]) -> None:
-        """Persiste o `embedding` já atribuído em memória a cada item (não recalcula nada)."""
-        if itens:
-            await self._session.commit()
+    async def save_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
+        """Grava os vetores de um lote (`(faq_item_id, vetor)`) com um UPDATE por id e confirma a transação.
+
+        Um item apagado entre a leitura e a gravação afeta 0 linhas, sem erro; lista vazia não toca o banco.
+        """
+        await self._gravar_vetores(cast(Table, FaqItem.__table__), pares)
+
+    async def save_parafrase_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
+        """Grava os vetores de um lote de paráfrases (`(faq_parafrase_id, vetor)`), como `save_embedding_batch`."""
+        await self._gravar_vetores(cast(Table, FaqParafrase.__table__), pares)
+
+    async def _gravar_vetores(self, tabela: Table, pares: Sequence[tuple[int, list[float]]]) -> None:
+        if not pares:
+            return
+        statement = update(tabela).where(tabela.c.id == bindparam("alvo_id")).values(embedding=bindparam("vetor"))
+        await self._session.execute(statement, [{"alvo_id": alvo_id, "vetor": vetor} for alvo_id, vetor in pares])
+        await self._session.commit()
+
+    async def list_parafrases_without_embedding(self, faq_item_ids: Sequence[int]) -> list[FaqParafrase]:
+        """Paráfrases sem vetor dos itens dados, em ordem de `id` (a ordem em que entram nos lotes)."""
+        if not faq_item_ids:
+            return []
+        query = (
+            select(FaqParafrase)
+            .where(FaqParafrase.faq_item_id.in_(faq_item_ids), FaqParafrase.embedding.is_(None))
+            .order_by(FaqParafrase.id)
+        )
+        result = await self._session.execute(query)
+        return list(result.scalars().all())
+
+    async def count_parafrases_with_embedding(self, faq_item_ids: Sequence[int]) -> int:
+        """Quantas paráfrases dos itens dados já têm vetor."""
+        if not faq_item_ids:
+            return 0
+        query = select(func.count(FaqParafrase.embedding)).where(FaqParafrase.faq_item_id.in_(faq_item_ids))
+        return int((await self._session.execute(query)).scalar_one())
 
     async def find_nearest_by_embedding(
         self, query_vector: list[float], candidate_ids: list[int]
     ) -> tuple[FaqItem, float] | None:
-        """Retorna o FaqItem mais próximo do vetor por distância de cosseno (pgvector), entre `candidate_ids`."""
+        """Retorna o item mais próximo do vetor entre `candidate_ids` e a distância de cosseno (pgvector).
+
+        A distância de um item é a menor entre a do vetor dele e as dos vetores das paráfrases dele, num único
+        cálculo no Postgres: o score é o maior cosseno (spec da F01, D22). Vetores ainda nulos ficam de fora.
+        """
+        do_item = select(
+            FaqItem.id.label("faq_item_id"), FaqItem.embedding.cosine_distance(query_vector).label("distancia")
+        ).where(FaqItem.id.in_(candidate_ids), FaqItem.embedding.is_not(None))
+        das_parafrases = select(
+            FaqParafrase.faq_item_id.label("faq_item_id"),
+            FaqParafrase.embedding.cosine_distance(query_vector).label("distancia"),
+        ).where(FaqParafrase.faq_item_id.in_(candidate_ids), FaqParafrase.embedding.is_not(None))
+        distancias = union_all(do_item, das_parafrases).subquery("d")
         query = (
-            select(FaqItem, FaqItem.embedding.cosine_distance(query_vector).label("distance"))
-            .where(FaqItem.id.in_(candidate_ids))
-            .order_by("distance")
+            select(FaqItem, distancias.c.distancia)
+            .join(distancias, FaqItem.id == distancias.c.faq_item_id)
+            .order_by(distancias.c.distancia)
             .limit(1)
         )
         row = (await self._session.execute(query)).first()

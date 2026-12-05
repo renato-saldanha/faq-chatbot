@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.models import Categoria, FaqItem
+from app.models import Categoria, FaqItem, FaqParafrase
 from app.repositories.faq_repository import FaqRepository
 from tests.conftest import make_session_with_scalars
 
@@ -75,27 +75,65 @@ def _session_com_item(item: FaqItem) -> AsyncMock:
     return session
 
 
-@pytest.mark.asyncio
-async def test_update_com_pergunta_nova_zera_embedding():
-    """Regressão: editar o texto mantinha o vetor do texto antigo e o chat seguia casando com ele."""
-    item = FaqItem(id=1, categoria_id=1, pergunta="antiga", resposta="r", ativo=True, embedding=[0.1, 0.2])
-    repo = FaqRepository(_session_com_item(item))
+def _sql_executados(session: AsyncMock) -> list[str]:
+    return [str(chamada.args[0]) for chamada in session.execute.await_args_list]
 
-    await repo.update(1, categoria_id=1, pergunta="nova", resposta="r", ativo=True)
+
+def _apagou_parafrases_antes_do_commit(session: AsyncMock, faq_item_id: int) -> bool:
+    ordem = [nome for nome, _args, _kwargs in session.mock_calls if nome in ("execute", "commit")]
+    deletes = [
+        posicao
+        for posicao, chamada in enumerate(session.execute.await_args_list)
+        if str(chamada.args[0]).startswith("DELETE FROM faq_parafrase")
+    ]
+    if len(deletes) != 1:
+        return False
+    statement = session.execute.await_args_list[deletes[0]].args[0]
+    parametros = statement.compile().params
+    posicao_do_delete = [i for i, nome in enumerate(ordem) if nome == "execute"][deletes[0]]
+    return list(parametros.values()) == [faq_item_id] and "commit" in ordem[posicao_do_delete + 1 :]
+
+
+@pytest.mark.asyncio
+async def test_update_com_pergunta_nova_zera_embedding_e_apaga_parafrases():
+    """Regressão: editar o texto mantinha o vetor do texto antigo e o chat seguia casando com ele."""
+    item = FaqItem(id=7, categoria_id=1, pergunta="antiga", resposta="r", ativo=True, embedding=[0.1, 0.2])
+    session = _session_com_item(item)
+    repo = FaqRepository(session)
+
+    await repo.update(7, categoria_id=1, pergunta="nova", resposta="r", ativo=True)
 
     assert item.pergunta == "nova"
     assert item.embedding is None
+    # As paráfrases do seed foram escritas para o texto antigo (PRD §6 F01): ficam erradas com o novo.
+    assert _apagou_parafrases_antes_do_commit(session, 7)
 
 
 @pytest.mark.asyncio
-async def test_update_sem_mudar_pergunta_mantem_embedding():
-    item = FaqItem(id=1, categoria_id=1, pergunta="igual", resposta="r", ativo=True, embedding=[0.1, 0.2])
-    repo = FaqRepository(_session_com_item(item))
+async def test_update_com_resposta_nova_zera_embedding_e_apaga_parafrases():
+    # O vetor do item vem da pergunta seguida da resposta (PRD §6 F01): resposta nova, vetor velho.
+    item = FaqItem(id=7, categoria_id=1, pergunta="igual", resposta="r", ativo=True, embedding=[0.1, 0.2])
+    session = _session_com_item(item)
+    repo = FaqRepository(session)
 
-    await repo.update(1, categoria_id=2, pergunta="igual", resposta="outra resposta", ativo=False)
+    await repo.update(7, categoria_id=1, pergunta="igual", resposta="outra resposta", ativo=True)
 
-    assert item.embedding == [0.1, 0.2]
     assert item.resposta == "outra resposta"
+    assert item.embedding is None
+    assert _apagou_parafrases_antes_do_commit(session, 7)
+
+
+@pytest.mark.asyncio
+async def test_update_so_de_categoria_e_ativo_mantem_embedding_e_parafrases():
+    item = FaqItem(id=7, categoria_id=1, pergunta="igual", resposta="r", ativo=True, embedding=[0.1, 0.2])
+    session = _session_com_item(item)
+    repo = FaqRepository(session)
+
+    await repo.update(7, categoria_id=2, pergunta="igual", resposta="r", ativo=False)
+
+    assert item.categoria_id == 2
+    assert item.embedding == [0.1, 0.2]
+    assert not [sql for sql in _sql_executados(session) if "faq_parafrase" in sql]
 
 
 @pytest.mark.asyncio
@@ -110,27 +148,6 @@ async def test_delete_item_inexistente_retorna_false():
 
     assert deleted is False
     session.delete.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_save_embeddings_commita_quando_ha_itens():
-    session = AsyncMock()
-    repo = FaqRepository(session)
-    item = FaqItem(id=1, categoria_id=1, pergunta="p", resposta="r", ativo=True)
-
-    await repo.save_embeddings([item])
-
-    session.commit.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_save_embeddings_nao_commita_lista_vazia():
-    session = AsyncMock()
-    repo = FaqRepository(session)
-
-    await repo.save_embeddings([])
-
-    session.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -172,3 +189,127 @@ async def test_create_categoria():
     assert isinstance(added, Categoria)
     assert added.nome == "Suporte"
     assert added.slug == "suporte"
+
+
+@pytest.mark.asyncio
+async def test_save_embedding_batch_executa_update_e_commita():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_embedding_batch([(1, [0.1, 0.2]), (2, [0.3, 0.4])])
+
+    session.execute.assert_awaited_once()
+    statement, params = session.execute.await_args.args
+    assert str(statement).startswith("UPDATE faq_item SET embedding=")
+    assert len(params) == 2
+    assert sorted(p["alvo_id"] for p in params) == [1, 2]
+    assert {p["alvo_id"]: p["vetor"] for p in params} == {1: [0.1, 0.2], 2: [0.3, 0.4]}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_save_embedding_batch_vazio_nao_toca_sessao():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_embedding_batch([])
+
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_save_parafrase_embedding_batch_executa_update_e_commita():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_parafrase_embedding_batch([(11, [0.1, 0.2]), (12, [0.3, 0.4])])
+
+    session.execute.assert_awaited_once()
+    statement, params = session.execute.await_args.args
+    assert str(statement).startswith("UPDATE faq_parafrase SET embedding=")
+    assert {p["alvo_id"]: p["vetor"] for p in params} == {11: [0.1, 0.2], 12: [0.3, 0.4]}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_save_parafrase_embedding_batch_vazio_nao_toca_sessao():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_parafrase_embedding_batch([])
+
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_list_parafrases_without_embedding_filtra_itens_e_ordena_por_id():
+    parafrase = FaqParafrase(id=3, faq_item_id=1, texto="t")
+    session = make_session_with_scalars([parafrase])
+    repo = FaqRepository(session)
+
+    result = await repo.list_parafrases_without_embedding([1, 2])
+
+    assert result == [parafrase]
+    sql = str(session.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "faq_parafrase.embedding IS NULL" in sql
+    assert "faq_parafrase.faq_item_id IN (1, 2)" in sql
+    assert sql.rstrip().endswith("ORDER BY faq_parafrase.id")
+
+
+@pytest.mark.asyncio
+async def test_list_parafrases_without_embedding_sem_itens_nao_consulta():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    assert await repo.list_parafrases_without_embedding([]) == []
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_count_parafrases_with_embedding_conta_so_dos_itens():
+    session = AsyncMock()
+    result = MagicMock()
+    result.scalar_one.return_value = 250
+    session.execute.return_value = result
+    repo = FaqRepository(session)
+
+    total = await repo.count_parafrases_with_embedding([1, 2])
+
+    assert total == 250
+    sql = str(session.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "count(faq_parafrase.embedding)" in sql
+    assert "faq_parafrase.faq_item_id IN (1, 2)" in sql
+
+
+@pytest.mark.asyncio
+async def test_count_parafrases_with_embedding_sem_itens_e_zero():
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    assert await repo.count_parafrases_with_embedding([]) == 0
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_busca_considera_parafrases():
+    # O score do item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele (PRD §6 F01).
+    session = AsyncMock()
+    result = MagicMock()
+    result.first.return_value = None
+    session.execute.return_value = result
+    repo = FaqRepository(session)
+
+    await repo.find_nearest_by_embedding([0.5] * 1536, [1, 2])
+
+    sql = " ".join(str(session.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": True})).split())
+    assert "UNION ALL" in sql
+    parte_do_item, parte_da_parafrase = sql.split("UNION ALL")
+    assert "FROM faq_item WHERE faq_item.id IN (1, 2) AND faq_item.embedding IS NOT NULL" in parte_do_item
+    assert (
+        "FROM faq_parafrase WHERE faq_parafrase.faq_item_id IN (1, 2) AND faq_parafrase.embedding IS NOT NULL"
+        in parte_da_parafrase
+    )
+    assert sql.endswith("LIMIT 1")
+    assert "ORDER BY" in parte_da_parafrase

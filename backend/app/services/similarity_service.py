@@ -2,14 +2,18 @@ import logging
 import re
 import unicodedata
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal, Protocol
 
-from openai import APIError, AsyncOpenAI
+from openai import APIError
 from rapidfuzz import fuzz
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import get_settings
-from app.models import FaqItem
+from app.models import FaqItem, FaqParafrase
 from app.repositories.faq_repository import FaqRepository
+from app.services.embedding_generator import EmbeddingBatchGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,8 @@ class MatchResult:
     resposta: str
     categoria: str
     score: float
+    # A pergunta cadastrada do item: a confirmação mostra ao modelo a pergunta e a resposta dele.
+    pergunta: str
 
 
 def normalize_text(texto: str) -> str:
@@ -30,6 +36,52 @@ def normalize_text(texto: str) -> str:
     texto = re.sub(r"[^\w\s]", "", texto)
     texto = re.sub(r"\s+", " ", texto).strip()
     return texto
+
+
+def texto_do_item(pergunta: str, resposta: str) -> str:
+    """Texto do qual sai o embedding de um item: a pergunta seguida da resposta, normalizadas (PRD §6 F01).
+
+    A resposta traz as palavras que a pergunta cadastrada não tem; a pergunta do visitante continua indo sozinha
+    ao gerador (`vector_for`). Mudar a pergunta ou a resposta invalida o vetor (`FaqRepository.update`).
+    """
+    return normalize_text(f"{pergunta} {resposta}")
+
+
+@dataclass(frozen=True)
+class VetorPendente:
+    """Um texto que ainda não tem vetor: o de um item (`texto_do_item`) ou o de uma paráfrase (`normalize_text`)."""
+
+    alvo: Literal["item", "parafrase"]
+    id: int
+    texto: str
+
+
+def vetores_pendentes(itens: Sequence[FaqItem], parafrases: Sequence[FaqParafrase]) -> list[VetorPendente]:
+    """Os itens sem vetor por `id`, depois as paráfrases sem vetor por `id`: a ordem em que entram nos lotes."""
+    pendentes = [
+        VetorPendente("item", item.id, texto_do_item(item.pergunta, item.resposta))
+        for item in sorted(itens, key=lambda item: item.id)
+        if item.embedding is None
+    ]
+    pendentes.extend(
+        VetorPendente("parafrase", parafrase.id, normalize_text(parafrase.texto))
+        for parafrase in sorted(parafrases, key=lambda parafrase: parafrase.id)
+        if parafrase.embedding is None
+    )
+    return pendentes
+
+
+async def gravar_lote(
+    faq_repository: FaqRepository, pendentes: Sequence[VetorPendente], vetores: Sequence[list[float]]
+) -> None:
+    """Grava os vetores de um lote, cada parte na sua tabela (um lote misto confirma duas transações)."""
+    pares = list(zip(pendentes, vetores, strict=True))
+    dos_itens = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "item"]
+    das_parafrases = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "parafrase"]
+    if dos_itens:
+        await faq_repository.save_embedding_batch(dos_itens)
+    if das_parafrases:
+        await faq_repository.save_parafrase_embedding_batch(das_parafrases)
 
 
 class SimilarityService(ABC):
@@ -43,8 +95,9 @@ class SimilarityService(ABC):
 class FuzzySimilarityService(SimilarityService):
     """Protótipo A do PRD §5 — comparação léxica via rapidfuzz, sem custo de API externa."""
 
-    def __init__(self) -> None:
-        self._threshold = get_settings().similarity_threshold
+    def __init__(self, threshold: float | None = None) -> None:
+        # None usa SIMILARITY_THRESHOLD; o fuzzy de fallback recebe FALLBACK_SIMILARITY_THRESHOLD pela fábrica.
+        self._threshold = threshold if threshold is not None else get_settings().similarity_threshold
 
     async def vector_for(self, texto: str) -> str:
         return normalize_text(texto)
@@ -75,6 +128,7 @@ class FuzzySimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=best_item.categoria.nome,
             score=best_score,
+            pergunta=best_item.pergunta,
         )
 
 
@@ -87,22 +141,41 @@ class EmbeddingSimilarityService(SimilarityService):
     cosseno é feita no Postgres via pgvector (cosine_distance), não em Python.
     """
 
-    def __init__(self, client: AsyncOpenAI) -> None:
-        self._client = client
-        self._model = get_settings().openai_model
+    def __init__(self, generator: EmbeddingBatchGenerator) -> None:
+        self._generator = generator
         self._threshold = get_settings().similarity_threshold
 
     async def vector_for(self, texto: str) -> list[float]:
-        texto_normalizado = normalize_text(texto)
-        response = await self._client.embeddings.create(model=self._model, input=texto_normalizado)
-        return response.data[0].embedding
+        batch = await self._generator.generate([normalize_text(texto)])
+        return batch.vetores[0]
 
-    async def ensure_embeddings(self, itens: list[FaqItem], faq_repository: FaqRepository) -> None:
-        """Calcula e persiste o embedding de cada item que ainda não tem (cache lazy)."""
-        pendentes = [item for item in itens if item.embedding is None]
-        for item in pendentes:
-            item.embedding = await self.vector_for(item.pergunta)
-        await faq_repository.save_embeddings(pendentes)
+    async def ensure_embeddings(
+        self, itens: list[FaqItem], faq_repository: FaqRepository, *, incluir_parafrases: bool = False
+    ) -> None:
+        """Gera, em lotes, o embedding dos itens que ainda não têm (cache lazy), gravando cada lote no banco.
+
+        Com `incluir_parafrases`, as paráfrases sem vetor desses itens vão nos mesmos lotes, depois dos itens
+        (`vetores_pendentes`); só a busca embedding as usa, a híbrida compara só os itens. Cada lote que volta é
+        gravado (e o vetor dos itens atribuído em memória) antes de o próximo ser pedido; se um lote falhar, os
+        anteriores já estão no banco e a consulta seguinte retoma só os restantes.
+        """
+        parafrases: list[FaqParafrase] = []
+        if incluir_parafrases:
+            parafrases = await faq_repository.list_parafrases_without_embedding([item.id for item in itens])
+        pendentes = vetores_pendentes(itens, parafrases)
+        if not pendentes:
+            return
+        itens_por_id = {item.id: item for item in itens}
+        posicao = 0
+        async for lote in self._generator.iter_batches([pendente.texto for pendente in pendentes]):
+            fim = posicao + len(lote.vetores)
+            parte = pendentes[posicao:fim]
+            await gravar_lote(faq_repository, parte, lote.vetores)
+            for pendente, vetor in zip(parte, lote.vetores, strict=True):
+                if pendente.alvo == "item":
+                    # Sem marcar o objeto como alterado: o vetor já está no banco.
+                    set_committed_value(itens_por_id[pendente.id], "embedding", vetor)
+            posicao = fim
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         pergunta_normalizada = normalize_text(pergunta)
@@ -113,7 +186,7 @@ class EmbeddingSimilarityService(SimilarityService):
         if not itens:
             return None
 
-        await self.ensure_embeddings(itens, faq_repository)
+        await self.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
 
         query_vector = await self.vector_for(pergunta)
 
@@ -133,6 +206,7 @@ class EmbeddingSimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=categoria.nome,
             score=score,
+            pergunta=best_item.pergunta,
         )
 
 
@@ -190,6 +264,7 @@ class HybridSimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=best_item.categoria.nome,
             score=best_score,
+            pergunta=best_item.pergunta,
         )
 
     @staticmethod
@@ -200,6 +275,38 @@ class HybridSimilarityService(SimilarityService):
         if norm_a == 0.0 or norm_b == 0.0:
             return 0.0
         return dot / (norm_a * norm_b)
+
+
+class Verificador(Protocol):
+    """O que a camada de confirmação precisa do `AnswerVerifier` (app/services/answer_verifier.py)."""
+
+    async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool: ...
+
+
+class ConfirmingSimilarityService(SimilarityService):
+    """Responde direto a partir de `direct_answer_threshold`; abaixo dele, só com a confirmação do modelo (PRD §6 F01).
+
+    A busca envolvida já devolve `None` abaixo de `SIMILARITY_THRESHOLD`, então o modelo só é consultado na faixa
+    intermediária. Sem o `SIM`, inclusive quando a confirmação falha, a resposta é "não encontrei" (`None`), nunca o
+    item sem confirmação. Uma falha dos embeddings sobe sem passar pelo modelo e o `FallbackSimilarityService`, que
+    envolve esta camada, responde pelo fuzzy.
+    """
+
+    def __init__(self, primary: SimilarityService, verifier: Verificador, direct_answer_threshold: float) -> None:
+        self._primary = primary
+        self._verifier = verifier
+        self._direct_answer_threshold = direct_answer_threshold
+
+    async def vector_for(self, texto: str) -> object:
+        return await self._primary.vector_for(texto)
+
+    async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
+        match = await self._primary.find_best_match(pergunta, faq_repository)
+        if match is None or match.score >= self._direct_answer_threshold:
+            return match
+        if await self._verifier.verify(pergunta, match.pergunta, match.resposta):
+            return match
+        return None
 
 
 class FallbackSimilarityService(SimilarityService):
@@ -217,13 +324,20 @@ class FallbackSimilarityService(SimilarityService):
     async def vector_for(self, texto: str) -> object:
         try:
             return await self._primary.vector_for(texto)
-        except APIError:
-            logger.warning("Falha na API OpenAI em vector_for, usando fallback fuzzy", exc_info=True)
+        except APIError as exc:
+            logger.warning("Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", _motivo_da_falha(exc))
             return await self._fuzzy.vector_for(texto)
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         try:
             return await self._primary.find_best_match(pergunta, faq_repository)
-        except APIError:
-            logger.warning("Falha na API OpenAI em find_best_match, usando fallback fuzzy", exc_info=True)
+        except APIError as exc:
+            logger.warning("Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", _motivo_da_falha(exc))
             return await self._fuzzy.find_best_match(pergunta, faq_repository)
+
+
+def _motivo_da_falha(exc: APIError) -> str:
+    # Só o tipo e o status, sem a mensagem nem o traceback: a OpenAI devolve na mensagem
+    # a chave mascarada com os últimos caracteres (Regra 22; mesmo padrão de scripts/gerar_embeddings.py).
+    status = getattr(exc, "status_code", None)
+    return f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__

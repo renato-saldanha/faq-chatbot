@@ -7,7 +7,7 @@ Este PRD trata da demo pública do FAQ Chatbot, publicada na Vercel (frontend em
 O público é quem avalia o projeto: recrutadores e avaliadores técnicos que abrem o link do README e testam algumas perguntas em poucos minutos. Também é o dono do projeto, que paga a API, mantém a demo no ar e precisa provar que ela funciona. O valor central é que a demo cumpra o que o README promete: responder paráfrases corretamente, nunca responder com o item errado e fazer isso com custo previsível e limitado.
 
 Em alto nível:
-- **Busca:** cada pergunta é comparada aos 50 itens da base por similaridade de embeddings, calculada no Postgres. Se a OpenAI falhar, a busca cai para a léxica, com um limiar mais rigoroso.
+- **Busca:** cada pergunta é comparada aos 50 itens da base e às paráfrases cadastradas de cada um, por similaridade de embeddings calculada no Postgres. Quando o score fica numa faixa intermediária, um modelo de linguagem confirma se a resposta do item cobre a pergunta antes de o chat responder. Se a OpenAI falhar na busca, ela cai para a léxica, com um limiar mais rigoroso.
 - **Sessões e limites por IP:** cada carregamento da página abre uma sessão. Cada IP tem direito a 2 sessões, com 10 perguntas cada e no máximo 3 por minuto.
 - **Entradas inválidas:** entradas abusivas (só emojis, texto sem sentido, repetição) são barradas antes de chegar à OpenAI. Na 3ª, o IP fica bloqueado por 7 dias.
 - **Base protegida:** a base de FAQ é restaurada automaticamente uma vez por dia.
@@ -102,6 +102,7 @@ Em alto nível:
 
 ### F01. Busca semântica na demo
 - Como avaliador da demo, quero perguntar "Vocês aceitam boleto?" e receber a resposta sobre formas de pagamento, para ver que o chatbot entende o sentido, e não só as palavras.
+- Como avaliador da demo, quero descrever minha situação numa mensagem longa, como "Meu filho mexeu no celular e agora o app abre e fecha na hora, o que eu faço?", e receber a resposta do item certo.
 - Como avaliador da demo, quero receber "não encontrei" para uma pergunta fora da base, como "Vocês vendem carros usados?", em vez da resposta de outro item.
 - Como avaliador da demo, quero que a primeira pergunta depois de um deploy seja respondida em poucos segundos, sem erro de tempo esgotado.
 - Como dono do projeto, quero que, se a OpenAI falhar, o chat continue respondendo pela busca léxica sem dar respostas erradas, para que a demo não quebre nem engane.
@@ -156,44 +157,65 @@ Em alto nível:
 
 **Capabilities:**
 - **Configuração da demo:** `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, modelo `text-embedding-3-small` (sem troca de modelo nem de dimensão do vetor).
+- **Texto do vetor do item:** o embedding de cada item vem do texto normalizado da pergunta seguida da resposta. O embedding da pergunta do visitante continua vindo só dela. Mudar a pergunta ou a resposta de um item invalida o vetor dele.
+  - Motivo: na primeira rodada do conjunto inédito, com o vetor só da pergunta, o item certo ficou em 1º ou 2º lugar nas 7 falhas, e as paráfrases que falharam usavam palavras que a pergunta do item não tem (diagnóstico em `docs/similarity_eval_output.txt`).
+- **Paráfrases por item:**
+  - Cada um dos 50 itens do seed tem 5 paráfrases versionadas no seed (`backend/scripts/seed_faq.py`): 2 reformulações curtas com o vocabulário dos clientes e 3 mensagens longas que descrevem uma situação. Cada paráfrase tem o próprio embedding, gerado do texto normalizado dela pelo gerador em lote.
+  - O score de um item é o maior cosseno entre a pergunta do visitante e os vetores do item: o de pergunta e resposta e os das paráfrases dele. A comparação continua no Postgres.
+  - Só os itens do seed têm paráfrases. Um item criado no painel é buscado só pelo vetor de pergunta e resposta.
+  - Mudar a pergunta ou a resposta de um item apaga as paráfrases dele, que descreviam o texto antigo, e excluir o item também as apaga. Mudar só a categoria ou o estado ativo as mantém. Na demo, a restauração diária de F07 devolve as paráfrases do seed.
+  - Vale para `SIMILARITY_BACKEND=embedding`. O `hybrid` e o `fuzzy` não usam as paráfrases.
+  - Motivo: na segunda rodada, o item certo ficou em 1º, com score abaixo do limiar, em 6 das 8 paráfrases sem resposta, e as mensagens longas tiveram scores baixos para todos os itens (diagnóstico em `docs/similarity_eval_output.txt`). No conjunto de calibração, as paráfrases levaram o item certo ao 1º lugar em 47 de 48 casos, contra 39 de 48 sem elas.
+- **Confirmação na faixa intermediária:**
+  - Com o score do 1º item de pelo menos `SIMILARITY_THRESHOLD` (0,55) e abaixo de `DIRECT_ANSWER_THRESHOLD` (nova variável, padrão 0,70), o backend pergunta a um modelo de linguagem se a resposta do item cobre o que o visitante quer saber. O chat responde com o item só se a confirmação vier; sem ela, responde "não encontrei".
+  - Com score de 0,70 ou mais, o chat responde direto, sem a confirmação. Abaixo de 0,55, responde "não encontrei" sem chamar o modelo.
+  - Modelo: `VERIFICATION_MODEL` (nova variável, padrão `gpt-4.1-mini`), chamado com a mesma chave da OpenAI e temperatura 0. A resposta esperada é `SIM` ou `NAO`; qualquer outra conta como `NAO`.
+  - Um único componente faz essa chamada, com timeout curto e sem novas tentativas, como o gerador em lote. A busca, o cache e a restauração continuam usando só embeddings.
+  - Motivo: com as paráfrases, as perguntas fora da base do mesmo assunto também sobem de score e se misturam com os acertos (no conjunto de calibração, acertos com mediana 0,76 e perguntas fora da base com máximo de 0,70), e nenhum limiar único separa os dois grupos. Com a confirmação na faixa de 0,55 a 0,70, o conjunto de calibração ficou com 47 de 48 corretas, 1 com item errado e 0 de 16 fora da base com resposta; o gabarito ficou em 21 de 21 e os 9 casos de 04/12, corretos. A confirmação foi chamada em 34% das perguntas do conjunto, com mediana de 571 ms por chamada e cerca de 170 tokens de entrada.
+- **Conjunto de calibração:** `backend/scripts/similarity_calibration_dataset.json`, com 48 paráfrases longas (8 por categoria) e 16 perguntas fora da base, no formato do gabarito, escrito por um agente sem acesso às paráfrases dos itens. Serve para escolher limiares e parâmetros e não mede as metas.
 - **Limiar próprio do fallback:**
   - Nova variável `FALLBACK_SIMILARITY_THRESHOLD`, com padrão `0.72`. Ela vale só quando o `fuzzy` atua como fallback de `embedding` ou `hybrid`.
   - Com `SIMILARITY_BACKEND=fuzzy`, o `fuzzy` continua usando `SIMILARITY_THRESHOLD`.
   - Justificativa do padrão: no `fuzzy`, o maior score de resposta errada medido é 0,6875, e o menor score de acerto por erro de digitação é 0,76.
 - **Geração em lote:**
-  - Os itens sem embedding são enviados à API em lotes de até 100 textos por chamada. Com a base de 50 itens, é uma chamada.
+  - Os itens e as paráfrases sem embedding são enviados à API em lotes de até 100 textos por chamada. Com os 50 itens e as 250 paráfrases do seed, são 300 textos em 3 chamadas.
   - Cada lote é gravado no banco assim que retorna, então uma interrupção preserva os lotes já concluídos.
   - Duas consultas simultâneas que encontrem os mesmos itens pendentes podem gerar o mesmo lote. A segunda gravação sobrescreve com vetores equivalentes, sem erro.
 - **Comando de pré-geração:**
-  - `python -m scripts.gerar_embeddings` gera os embeddings de todos os itens ativos que não têm vetor, usando o gerador em lote.
-  - É idempotente: na segunda execução, gera 0 itens.
-  - Imprime `N embeddings gerados, M já existiam`.
+  - `python -m scripts.gerar_embeddings` gera os embeddings de todos os itens ativos e das paráfrases deles que não têm vetor, usando o gerador em lote.
+  - É idempotente: na segunda execução, gera 0 vetores.
+  - Imprime `N embeddings gerados, M já existiam`, contando itens e paráfrases.
 - **Conjunto de avaliação inédito:**
-  - Arquivo `backend/scripts/similarity_holdout_dataset.json`, no mesmo formato do gabarito atual.
-  - Conteúdo: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito nem os 9 do teste de 04/12.
-  - O arquivo é versionado em commit anterior à primeira medição com `embedding`. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
+  - Primeira rodada: `backend/scripts/similarity_holdout_dataset.json`, medida em 2026-12-05 com o vetor só da pergunta. Resultado: 13 de 20 paráfrases corretas e 4 de 20 com item errado, meta não atingida (registro e diagnóstico em `docs/similarity_eval_output.txt`). O conjunto foi gasto: não volta a ser usado para medir nem para ajustar.
+  - Segunda rodada: `backend/scripts/similarity_holdout_v2_dataset.json`, no mesmo formato do gabarito atual, que mede o vetor de pergunta e resposta. Medida em 2026-12-05. Resultado: 6 de 20 paráfrases corretas e 6 de 20 com item errado, meta não atingida; o gabarito ficou em 21 de 21. No mesmo conjunto, o vetor só da pergunta teria 6 de 20 corretas e 7 de 20 com item errado. Quatro casos do conjunto têm um item esperado que não responde a pergunta; lidos com o item certo, o resultado seria 8 de 20 corretas e 4 de 20 com item errado, ainda abaixo da meta (registro e diagnóstico em `docs/similarity_eval_output.txt`). O conjunto foi gasto.
+  - Terceira rodada: `backend/scripts/similarity_holdout_v3_dataset.json`, que mede a busca com paráfrases e confirmação. Um agente sem acesso às paráfrases dos itens nem ao conjunto de calibração escreve o conjunto, e outro agente confere se cada item esperado responde a pergunta (o erro de rótulo da segunda rodada). Quem implementa a busca não lê as perguntas antes da medição.
+  - Conteúdo de cada rodada: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito, os 9 do teste de 04/12, os casos de uma rodada anterior, os do conjunto de calibração nem as paráfrases dos itens.
+  - Cada arquivo é versionado em commit anterior à primeira medição dele. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
   - Se a meta não for atingida, as falhas são diagnosticadas caso a caso e documentadas. Um eventual ajuste exige uma nova rodada inédita.
 - **Script de avaliação:** `scripts.eval_similarity` aceita `--dataset <caminho>`. Sem o parâmetro, usa o gabarito atual.
 - **Metas de qualidade:**
-  - Conjunto inédito: pelo menos 16 de 20 paráfrases corretas, no máximo 1 de 20 paráfrases com item errado e 0 de 10 perguntas fora da base com resposta.
+  - Conjunto inédito da terceira rodada: pelo menos 16 de 20 paráfrases corretas, no máximo 1 de 20 paráfrases com item errado e 0 de 10 perguntas fora da base com resposta.
   - Gabarito atual: 21 de 21.
 - **Metas de latência:**
   - Primeira consulta com os 50 itens pendentes: até 5 s, medidos na demo.
-  - Consulta com embeddings prontos: mediana de até 1,5 s, medida pelo script de F05 do lado do cliente.
-- **Chave de API:** a chave da demo é exclusiva, com limite mensal fixo de US$ 1 configurado na OpenAI, e fica na variável `OPENAI_API_KEY` do projeto `faq-chatbot-api`.
-- **Documentação:** as variáveis novas (`FALLBACK_SIMILARITY_THRESHOLD`) entram na tabela de variáveis do README.
+  - Consulta com embeddings prontos: mediana de até 1,5 s, medida pelo script de F05 do lado do cliente, contando a confirmação quando ela ocorre.
+- **Chave de API:** a chave da demo é exclusiva, com limite mensal fixo de US$ 1 configurado na OpenAI, e fica na variável `OPENAI_API_KEY` do projeto `faq-chatbot-api`. Ela precisa de acesso ao modelo de embeddings e ao modelo da confirmação.
+- **Documentação:** as variáveis novas (`FALLBACK_SIMILARITY_THRESHOLD`, `DIRECT_ANSWER_THRESHOLD` e `VERIFICATION_MODEL`) entram na tabela de variáveis do README.
 
 **Experience:**
 1. O avaliador digita "Quanto tempo demora pra chegar meu produto?" e envia.
-2. O backend normaliza o texto (minúsculas, sem acentos nem pontuação), gera o embedding da pergunta e busca o item mais próximo por cosseno entre os itens ativos.
-3. Com score de pelo menos 0,55, o chat mostra a resposta do item "Qual o prazo de entrega?" com o rótulo da categoria, como já faz hoje.
-4. Com score abaixo de 0,55, o chat mostra a mensagem atual: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte."
-5. Se a OpenAI falhar (cota, limite de gasto, chave inválida, timeout), o backend registra um aviso no log e responde pelo `fuzzy` com limiar 0,72. O avaliador recebe a resposta correta, quando a pergunta é quase literal ou tem um erro de digitação leve, ou a mensagem de "não encontrei". Nunca recebe o item errado nem um erro 500.
-6. O dono do projeto roda `python -m scripts.gerar_embeddings` depois de um seed ou de uma restauração e vê `50 embeddings gerados, 0 já existiam`.
+2. O backend normaliza o texto (minúsculas, sem acentos nem pontuação), gera o embedding da pergunta e calcula o score de cada item ativo: o maior cosseno entre a pergunta e os vetores do item (o de pergunta e resposta e os das paráfrases).
+3. Com score de 0,70 ou mais, o chat mostra a resposta do item "Qual o prazo de entrega?" com o rótulo da categoria, como já faz hoje.
+4. Com score de 0,55 a 0,70, o backend pergunta ao modelo de linguagem se a resposta do item cobre a pergunta. Com `SIM`, o chat mostra a resposta; com `NAO`, mostra a mensagem de "não encontrei".
+5. Com score abaixo de 0,55, o chat mostra a mensagem atual: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte."
+6. Se a OpenAI falhar (cota, limite de gasto, chave inválida, timeout), o backend registra um aviso no log e responde pelo `fuzzy` com limiar 0,72. O avaliador recebe a resposta correta, quando a pergunta é quase literal ou tem um erro de digitação leve, ou a mensagem de "não encontrei". Nunca recebe o item errado nem um erro 500.
+7. O dono do projeto roda `python -m scripts.gerar_embeddings` depois de um seed ou de uma restauração e vê `300 embeddings gerados, 0 já existiam`.
 
 **Error Handling:**
 - **A OpenAI recusa a chamada com erro 429 de limite de gasto** (`api_key_spend_limit_exceeded`): o chat responde pelo fallback `fuzzy` com limiar 0,72, e o log registra `Falha na API OpenAI em find_best_match, usando fallback fuzzy`.
-- **A função é interrompida durante a geração em lote:** os lotes já concluídos ficam gravados, e a consulta seguinte gera só os itens ainda pendentes.
+- **A função é interrompida durante a geração em lote:** os lotes já concluídos ficam gravados, e a consulta seguinte gera só os itens e as paráfrases ainda pendentes.
+- **A confirmação falha (timeout, cota, limite de gasto, chave sem acesso ao modelo):** a pergunta da faixa intermediária recebe "não encontrei", e o log registra `Falha na confirmação da resposta, respondendo não encontrei` com o tipo e o status do erro, sem a mensagem da API. Perguntas com score de 0,70 ou mais continuam respondidas. A busca não cai para o `fuzzy`, porque os embeddings funcionaram.
+- **O modelo da confirmação responde algo diferente de `SIM` ou `NAO`:** conta como `NAO`, e a pergunta recebe "não encontrei".
 - **`OPENAI_API_KEY` vazia com `SIMILARITY_BACKEND=embedding`:** o backend sobe e registra na inicialização `OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy`. Toda consulta usa o fallback.
 - **O comando de pré-geração roda sem chave:** termina com código 1 e a mensagem `OPENAI_API_KEY não definida: nada foi gerado`, sem alterar o banco.
 - **Erro de rede no meio do comando de pré-geração:** termina com código 1, mantém gravados os lotes concluídos e informa `N gerados antes da falha; rode de novo para concluir`.
@@ -205,7 +227,7 @@ Em alto nível:
 
 **Capabilities:**
 - **Chave do cache:** o SHA-256 do texto normalizado, em hexadecimal, mais o nome do modelo. Trocar de modelo não reaproveita vetores antigos.
-- **Abrangência:** vale tanto para as perguntas dos visitantes quanto para os textos dos itens de FAQ, pois os dois passam pelo gerador em lote de F01.
+- **Abrangência:** vale para as perguntas dos visitantes, os textos dos itens de FAQ e as paráfrases dos itens, pois todos passam pelo gerador em lote de F01. A confirmação de F01 não passa pelo cache.
 - **Funcionamento:**
   - Antes de chamar a API, o gerador consulta o cache e envia só os textos ausentes.
   - Os vetores recebidos são gravados no cache na mesma operação.
@@ -375,8 +397,8 @@ Nas mensagens abaixo, o avaliador respeita o limite de 3 por minuto de F03.
 - **README:**
   - A linha de recursos sobre paráfrases (linha 26) passa a dizer que elas são resolvidas pelo backend `embedding`, o da demo.
   - A nota da linha 124 ("A demo pública usa `fuzzy`...") é substituída pela descrição atual: busca semântica na demo e limites de uso por visitante, descritos sem os valores de prazo.
-  - A tabela de resultados ganha a rodada do conjunto inédito (acurácia por tipo, latência) e o custo medido por pergunta (cerca de 10 tokens).
-  - A tabela de variáveis da demo é atualizada (`SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY`, `DEMO_BYPASS_TOKEN`, `IP_HASH_SECRET`, `DEMO_CONTACT_EMAIL` e os limites de F03 e F04).
+  - A tabela de resultados ganha a rodada do conjunto inédito (acurácia por tipo, latência) e o custo medido por pergunta (cerca de 10 tokens de embedding, mais cerca de 170 tokens do modelo de linguagem quando há confirmação).
+  - A tabela de variáveis da demo é atualizada (`SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `DIRECT_ANSWER_THRESHOLD=0.70`, `VERIFICATION_MODEL`, `OPENAI_API_KEY`, `DEMO_BYPASS_TOKEN`, `IP_HASH_SECRET`, `DEMO_CONTACT_EMAIL` e os limites de F03 e F04).
   - A seção de como testar a demo documenta o script.
 - **Saída bruta:** a saída do conjunto inédito é anexada a `docs/similarity_eval_output.txt`.
 
@@ -431,23 +453,23 @@ Nas mensagens abaixo, o avaliador respeita o limite de 3 por minuto de F03.
   - Só existe com `DEMO_MODE=1`; fora dele, responde 404.
   - Um agendamento no `vercel.json` do projeto `faq-chatbot-api` o chama uma vez por dia, às 06:00 UTC (03:00 de Brasília). A precisão do horário e os limites de agendamento do plano gratuito da Vercel serão confirmados no deploy.
 - **Referência da restauração:**
-  - Fonte: o seed versionado (`backend/scripts/seed_faq.py`), com 6 categorias e 50 itens.
+  - Fonte: o seed versionado (`backend/scripts/seed_faq.py`), com 6 categorias, 50 itens e as 5 paráfrases de cada item.
   - Cada item do seed ganha uma chave estável (`seed_key`, por exemplo `pagamentos-03`), numa migration que preenche os itens atuais por correspondência de categoria e texto.
 - **O que a restauração faz:**
-  - Recria categorias e itens do seed que faltem.
-  - Devolve categoria, pergunta, resposta e `ativo` originais aos itens do seed alterados.
+  - Recria categorias e itens do seed que faltem, com as paráfrases deles.
+  - Devolve categoria, pergunta, resposta, `ativo` e paráfrases originais aos itens do seed alterados.
   - Exclui itens sem `seed_key` e categorias fora do seed.
   - Preserva interações (os vínculos com itens excluídos ficam nulos, como o banco já faz), sessões, bloqueios, tentativas inválidas e o cache de embedding.
 - **Embeddings na restauração:**
-  - Itens do seed inalterados mantêm o vetor.
-  - Itens recriados ou com a pergunta devolvida ao texto original têm o embedding gerado numa única chamada ao gerador em lote de F01, depois que a transação é confirmada.
+  - Itens e paráfrases do seed inalterados mantêm o vetor.
+  - Itens recriados ou com a pergunta ou a resposta devolvidas ao texto original, e as paráfrases recriadas, têm o embedding gerado numa única chamada ao gerador em lote de F01, depois que a transação é confirmada.
 - **Atomicidade:** as alterações no banco ocorrem numa única transação. Uma segunda execução simultânea recebe 409.
 - **Retorno:** `{itens_restaurados, itens_criados, itens_removidos, categorias_removidas, embeddings_gerados, embeddings_pendentes}`.
 - **Limites de cadastro (sempre, dentro e fora do modo demonstração):**
   - Pergunta com 5 a 300 caracteres e resposta com 1 a 2.000 caracteres, depois de remover espaços das pontas. Fora disso, responde 422 com mensagem do campo.
 - **Teto de itens na demo:** com `DEMO_MODE=1`, no máximo `DEMO_MAX_FAQ_ITEMS=100` itens (ativos e inativos). A criação além disso responde 409.
 - **Embedding na gravação:**
-  - Com `embedding` ou `hybrid`, criar um item ou mudar a pergunta gera o embedding na própria gravação, pelo gerador de F01.
+  - Com `embedding` ou `hybrid`, criar um item ou mudar a pergunta ou a resposta gera o embedding na própria gravação, pelo gerador de F01.
   - Se a OpenAI falhar, o item é salvo sem vetor e o log registra o aviso. A geração na consulta (F01) cobre o pendente.
 - **Documentação:** as variáveis novas (`CRON_SECRET`, `DEMO_MAX_FAQ_ITEMS`) entram na tabela de variáveis do README.
 
@@ -488,8 +510,8 @@ Nas mensagens abaixo, o avaliador respeita o limite de 3 por minuto de F03.
 
 **Busca e IA**
 - Troca de provedor ou de modelo de embedding, e mudança da dimensão do vetor.
-- Reranking em duas etapas e expansão de consulta por paráfrases geradas por LLM.
-- Variações de pergunta cadastradas por item.
+- Reranking em duas etapas e reescrita da pergunta do visitante por modelo de linguagem. O modelo de linguagem só confirma o item da faixa intermediária (F01).
+- Paráfrases para itens criados ou editados no painel, e geração de paráfrases por modelo de linguagem.
 - Agrupamento das perguntas sem resposta por tema (coluna `interacao.embedding`).
 
 **Controle de uso**
@@ -545,15 +567,19 @@ graph TD
 ## 9. Acceptance Criteria
 
 ### F01. Busca semântica na demo
-- [ ] Com `SIMILARITY_BACKEND=embedding` e `SIMILARITY_THRESHOLD=0.55`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual.
-- [ ] Com `--dataset backend/scripts/similarity_holdout_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base.
-- [ ] O histórico do git mostra o arquivo do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`.
-- [ ] O conjunto inédito tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito ou aos 9 de 04/12.
-- [ ] Com 50 itens sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 1 chamada à API de embeddings para os itens, mais 1 para a pergunta, e grava os 50 vetores.
+- [ ] Com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e `DIRECT_ANSWER_THRESHOLD=0.70`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual.
+- [ ] Com `--dataset backend/scripts/similarity_holdout_v3_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base.
+- [ ] O histórico do git mostra o arquivo da terceira rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`.
+- [ ] O conjunto inédito da terceira rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual, depois de `normalize_text`, aos 21 casos do gabarito, aos 9 de 04/12, aos 60 das duas primeiras rodadas, aos 64 do conjunto de calibração nem às 250 paráfrases dos itens.
+- [ ] Cada um dos 50 itens do seed tem 5 paráfrases, e o score de um item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele: uma pergunta idêntica a uma paráfrase devolve o item dela com score 1,0.
+- [ ] O embedding de cada item vem do texto normalizado da pergunta seguida da resposta. Mudar a pergunta ou a resposta de um item invalida o vetor dele e apaga as paráfrases dele; mudar só a categoria ou o estado ativo mantém os dois.
+- [ ] Com score de 0,55 a 0,70, o chat responde com o item só quando a confirmação devolve `SIM`; com `NAO` ou outra resposta, responde "não encontrei". Com score de 0,70 ou mais, ou abaixo de 0,55, a confirmação não é chamada.
+- [ ] Com a confirmação simulada como indisponível, uma pergunta da faixa intermediária recebe "não encontrei", sem erro 500, e o log registra `Falha na confirmação da resposta, respondendo não encontrei` com o tipo e o status, sem a mensagem da API; uma pergunta com score de 0,70 ou mais continua respondida.
+- [ ] Com os 50 itens e as 250 paráfrases sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 3 chamadas à API de embeddings para os itens e as paráfrases (300 textos, em lotes de 100), mais 1 para a pergunta, e grava os 300 vetores.
 - [ ] Se a chamada de um lote falha depois de outro lote já ter sido gravado, o lote gravado continua no banco e a consulta seguinte envia só os itens restantes.
 - [ ] Com a OpenAI simulada como indisponível e `FALLBACK_SIMILARITY_THRESHOLD=0.72`, os 9 casos de 04/12 não produzem nenhuma resposta com item errado, e "Como recupero minha cenha?" continua respondido com o item "Como recupero minha senha?".
 - [ ] Com `SIMILARITY_BACKEND=fuzzy`, o limiar aplicado é o de `SIMILARITY_THRESHOLD`, não o de `FALLBACK_SIMILARITY_THRESHOLD`.
-- [ ] `python -m scripts.gerar_embeddings` numa base com 50 itens sem vetor imprime `50 embeddings gerados, 0 já existiam`. A segunda execução imprime `0 embeddings gerados, 50 já existiam`.
+- [ ] `python -m scripts.gerar_embeddings` numa base com os 50 itens e as 250 paráfrases sem vetor imprime `300 embeddings gerados, 0 já existiam`. A segunda execução imprime `0 embeddings gerados, 300 já existiam`.
 - [ ] `python -m scripts.gerar_embeddings` sem `OPENAI_API_KEY` termina com código 1 e `OPENAI_API_KEY não definida: nada foi gerado`, sem alterar o banco.
 - [ ] Na demo publicada, a primeira consulta depois de zerar os embeddings responde em até 5 s, sem erro de tempo esgotado.
 
@@ -632,10 +658,10 @@ graph TD
 - [ ] Os jobs `backend`, `frontend` e `e2e` do CI passam na branch da mudança.
 
 ### Cross-Feature Integration
-- [ ] O gerador em lote de F01 consulta o cache de F02: gerar os embeddings dos 50 itens duas vezes seguidas, com os vetores apagados de `faq_item` entre as execuções, faz chamadas à OpenAI só na primeira, e os vetores gravados são idênticos.
+- [ ] O gerador em lote de F01 consulta o cache de F02: gerar os embeddings dos 50 itens e das 250 paráfrases duas vezes seguidas, com os vetores apagados entre as execuções, faz chamadas à OpenAI só na primeira, e os vetores gravados são idênticos.
 - [ ] A detecção de repetição de F04 usa a última mensagem da sessão de F03: com duas sessões abertas pelo mesmo IP, repetir numa sessão o texto enviado na outra não é classificado como `repetida`.
 - [ ] A 3ª entrada inválida de F04 aciona a operação de bloqueio de F03: logo depois, `POST /api/chat/session` do mesmo IP responde 403, e o bloqueio gravado tem o motivo `entradas_invalidas`.
 - [ ] O script de F05 lê os casos do mesmo arquivo do conjunto inédito de F01 usado por `scripts.eval_similarity --dataset`: os 30 casos impressos pelo script correspondem um a um aos do arquivo.
 - [ ] O card de F06 conta os bloqueios gravados por F03: um bloqueio por `sessoes_esgotadas` e outro por `entradas_invalidas`, de IPs diferentes e no período, aparecem como `ips_bloqueados: 2`, com 1 em cada motivo.
 - [ ] O card de F06 conta as tentativas gravadas por F04: uma tentativa de cada tipo no período aparece como `tentativas_invalidas: 3`, com 1 em cada tipo.
-- [ ] A restauração de F07 usa o gerador em lote de F01: restaurar 2 itens com a pergunta alterada faz uma única chamada ao gerador com os 2 textos, e os 2 itens terminam com vetor gravado.
+- [ ] A restauração de F07 usa o gerador em lote de F01: restaurar 2 itens com a pergunta alterada faz uma única chamada ao gerador com os 12 textos (os 2 itens e as 10 paráfrases recriadas deles), e todos terminam com vetor gravado.

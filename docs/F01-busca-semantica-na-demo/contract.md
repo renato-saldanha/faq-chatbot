@@ -9,37 +9,47 @@ Estas condições descrevem o ambiente em que os itens deste contrato são exerc
 **Runtime services:**
 - Um PostgreSQL 16 com a extensão pgvector, migrado até a revisão mais recente do Alembic e acessível pela `DATABASE_URL` do backend (o serviço `postgres` do Docker Compose é o mecanismo do projeto).
 - O backend deste repositório (`backend/`, aplicação `app.main:app`) em execução, iniciado com a configuração que cada item declara e reiniciado quando a configuração muda entre itens; a saída de log do processo (stderr) fica observável.
-- O dublê da API de embeddings, `backend/tests/fakes/openai_embeddings_stub.py`, executável a partir de `backend/` com `python -m tests.fakes.openai_embeddings_stub --port <porta> --log <arquivo>` e as opções de falha que cada item declara (`--fail-from-call`, `--fail-status`, `--fail-code`, `--fail-disconnect`). Ele é reiniciado no início de cada item que o usa, então seu log de requisições começa vazio.
+- O dublê da API da OpenAI, `backend/tests/fakes/openai_embeddings_stub.py`, executável a partir de `backend/` com `python -m tests.fakes.openai_embeddings_stub --port <porta> --log <arquivo>` e as opções que cada item declara: as de falha dos embeddings (`--fail-from-call`, `--fail-status`, `--fail-code`, `--fail-disconnect`), os cossenos programados (`--similares`) e as da confirmação (`--confirm-answer`, `--confirm-fail-status`, `--confirm-fail-code`, `--confirm-delay`). Ele atende `/v1/embeddings` e `/v1/chat/completions` e é reiniciado no início de cada item que o usa, então seu log de requisições começa vazio. Nos itens, "o log do dublê" quer dizer as linhas das requisições de embeddings, e "o log de confirmações do dublê", as linhas das requisições a `/v1/chat/completions`.
 - Python 3.11 com as dependências de `backend/requirements.txt`, para os itens de `Service` e `CLI`, executados a partir de `backend/`.
 - O cliente `git` com o histórico completo do repositório (clone não raso), para os itens de `Repository`.
 - Um navegador, para o item de `E2E`.
 
 **Persistent state:**
-- `seed-50-sem-vetor`: a base contém exatamente as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` (Conta 10, Pagamentos 10, Suporte Técnico 10, Entrega 8, Conta Premium 6, Segurança e Privacidade 6), todos ativos e nenhum com `embedding`. Nenhum vetor produzido pelo dublê permanece quando um item usa a API real. Used by: API-THRESHOLD-01, API-THRESHOLD-02, API-THRESHOLD-03, API-BATCH-01, API-BATCH-04, API-FALLBACK-04, CLI-PREGEN-01, CLI-PREGEN-03, CLI-EVAL-01, CLI-EVAL-02, CLI-EVAL-03.
-- `seed-50-com-vetor`: os mesmos 50 itens ativos, cada um com um `embedding` de 1.536 dimensões produzido pelo dublê para o texto normalizado da sua pergunta. Used by: API-FALLBACK-01, API-FALLBACK-02.
-- `base-150-sem-vetor`: os 50 itens de `seed-50-sem-vetor` mais 100 itens ativos na categoria Suporte Técnico, com as perguntas `Pergunta extra de teste 001?` a `Pergunta extra de teste 100?` e a resposta `Resposta extra de teste.`; nenhum dos 150 tem `embedding`. Used by: API-BATCH-02, CLI-PREGEN-04.
-- `demo-sem-vetor`: no banco da demo publicada, todos os itens ativos estão sem `embedding` no início do item. Used by: E2E-DEMO-01.
+- `seed-50-sem-vetor`: a base contém exatamente as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` (Conta 10, Pagamentos 10, Suporte Técnico 10, Entrega 8, Conta Premium 6, Segurança e Privacidade 6), todos ativos e nenhum com `embedding`, e as 250 paráfrases de `PARAFRASES_DO_SEED` (5 por item), nenhuma com `embedding`. Nenhum vetor produzido pelo dublê permanece quando um item usa a API real. Used by: API-THRESHOLD-01, API-THRESHOLD-02, API-THRESHOLD-03, API-BATCH-01, API-BATCH-04, API-FALLBACK-04, API-PARAFRASE-02, CLI-PREGEN-01, CLI-PREGEN-03, CLI-EVAL-01, CLI-EVAL-02, CLI-EVAL-03.
+- `seed-50-com-vetor`: os mesmos 50 itens ativos e as mesmas 250 paráfrases, cada um com um `embedding` de 1.536 dimensões produzido pelo dublê: o de cada item, para o texto do item, a pergunta seguida da resposta, normalizadas (`qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao` para o item "Qual o prazo de entrega?"); o de cada paráfrase, para o texto dela normalizado. Used by: API-FALLBACK-01, API-FALLBACK-02, API-INVALIDATE-01, API-INVALIDATE-03, API-INVALIDATE-04, API-INVALIDATE-05, API-PARAFRASE-01, API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05, API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08.
+- `base-150-sem-vetor`: os 50 itens e as 250 paráfrases de `seed-50-sem-vetor` mais 100 itens ativos na categoria Suporte Técnico, sem paráfrases, com as perguntas `Pergunta extra de teste 001?` a `Pergunta extra de teste 100?` e a resposta `Resposta extra de teste.`; nenhum dos 150 itens nem das 250 paráfrases tem `embedding`. Used by: API-BATCH-02, CLI-PREGEN-04.
+- `base-0001-com-vetor`: o banco está na revisão `0001` do Alembic (a anterior às migrations desta feature), com as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` ativos, cada um com um `embedding` de 1.536 dimensões. Used by: CLI-MIGRATE-01.
+- `base-vazia`: o banco está na revisão mais recente do Alembic, sem nenhuma categoria, item ou paráfrase. Used by: CLI-SEED-01.
+- `base-sem-parafrases`: o banco está na revisão mais recente do Alembic, com as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` ativos e nenhuma paráfrase; o item "Qual o prazo de entrega?" tem a resposta "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região.", e os outros 49 têm a resposta do seed. Used by: CLI-SEED-02.
+- `sessao-admin`: existe uma sessão de admin válida para `admin@example.com`, isto é, o cookie `session` devolvido por `POST /api/auth/otp/verify` no login por OTP que o backend já oferece; sem `SMTP_HOST`, o código de 6 dígitos aparece no log do backend como `OTP para admin@example.com: <código>`. O cookie vale por 8 horas. Used by: API-INVALIDATE-01, API-INVALIDATE-03, API-INVALIDATE-04, API-INVALIDATE-05.
+- `demo-sem-vetor`: no banco da demo publicada, todos os itens ativos e todas as paráfrases deles estão sem `embedding` no início do item, e cada item igual a um do seed tem as 5 paráfrases dele. Used by: E2E-DEMO-01.
 
 **Static inputs:**
 - `backend/scripts/similarity_eval_dataset.json` — o gabarito atual, sem mudança: lista JSON com os 21 casos (`pergunta`, `faq_pergunta_esperada`, `tipo`). Used by: CLI-EVAL-01, REPO-HOLDOUT-02.
-- `backend/scripts/similarity_holdout_dataset.json` — o conjunto inédito: lista JSON com 30 objetos no formato do gabarito (20 `parafrase`, 10 `sem_match`). Used by: CLI-EVAL-02, REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-HOLDOUT-03.
+- `backend/scripts/similarity_holdout_dataset.json` — o conjunto inédito da primeira rodada, sem mudança: lista JSON com 30 objetos, já medida e gasta. Used by: REPO-HOLDOUT-02.
+- `backend/scripts/similarity_holdout_v2_dataset.json` — o conjunto inédito da segunda rodada, sem mudança: lista JSON com 30 objetos, já medida e gasta. Used by: REPO-HOLDOUT-02.
+- `backend/scripts/similarity_holdout_v3_dataset.json` — o conjunto inédito da terceira rodada: lista JSON com 30 objetos no formato do gabarito (20 `parafrase`, 10 `sem_match`). Used by: CLI-EVAL-02, REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-HOLDOUT-03, REPO-HOLDOUT-04.
+- `backend/scripts/similarity_calibration_dataset.json` — o conjunto de calibração: lista JSON com 64 objetos no formato do gabarito. Used by: REPO-CALIB-01, REPO-HOLDOUT-02.
+- `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` — o registro da revisão dos rótulos da terceira rodada, com a tabela `caso`, `tipo`, `veredito`. Used by: REPO-HOLDOUT-04.
 - `backend/scripts/similarity_demo_0412_dataset.json` — os 9 casos do teste de 04/12 no formato do gabarito: as 5 paráfrases ("Quero encerrar meu cadastro, como faço?", "Esqueci minha senha, e agora?", "Vocês aceitam boleto?", "Quanto tempo demora pra chegar meu produto?", "Quero falar com uma pessoa de verdade, não um robô") como `parafrase`, "Como recupero minha cenha?" como `typo` (esperado "Como recupero minha senha?"), "Quais formas de pagamento vocês aceitam?" como `caso_facil` (esperado "Quais formas de pagamento são aceitas?"), e "Qual a previsão do tempo amanhã em Marte?" e "Vocês vendem carros usados?" como `sem_match`. Used by: CLI-EVAL-03, REPO-HOLDOUT-02.
-- `backend/scripts/seed_faq.py` — a fonte do seed, com as 6 categorias e as 50 perguntas, sem mudança por esta feature. Used by: REPO-HOLDOUT-01.
-- `docs/similarity_eval_output.txt` — a saída bruta das avaliações, com a rodada do conjunto inédito anexada sob um cabeçalho que contém `similarity_holdout_dataset.json`. Used by: REPO-HOLDOUT-03.
+- `backend/scripts/seed_faq.py` — a fonte do seed, com as 6 categorias, as 50 perguntas e `PARAFRASES_DO_SEED`, as 5 paráfrases de cada pergunta. Used by: REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-PARAFRASES-01, REPO-CALIB-01, CLI-SEED-01, CLI-SEED-02.
+- `backend/tests/fakes/similares_confirmacao.json` — os cossenos programados do dublê: lista JSON com três objetos, todos com o `alvo` `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`: `quanto tempo leva pra entregar` com `cosseno` 0.62, `em quanto tempo o pedido chega` com 0.75 e `o pedido demora a chegar` com 0.50. Used by: API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05, API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08.
+- `docs/similarity_eval_output.txt` — a saída bruta das avaliações, com o resultado da terceira rodada do conjunto inédito anexado sob um cabeçalho que contém `similarity_holdout_v3_dataset.json`. Used by: REPO-HOLDOUT-03.
 - `README.md` e `.env.example` — documentação e configuração de exemplo da raiz. Used by: REPO-DOCS-01.
 - `backend/scripts/nao_existe.json` — nenhum arquivo existe neste caminho. Used by: CLI-EVAL-04.
 
 **Configuration:**
 - Em todo item que usa o dublê: `OPENAI_API_KEY=sk-test-stub` (salvo quando o item a declara vazia), `OPENAI_BASE_URL=http://127.0.0.1:<porta do dublê>/v1`, `OPENAI_MODEL` não definida (modelo `text-embedding-3-small`) e `DEMO_MODE` não definida. Nenhum desses itens chega à API real da OpenAI.
-- `SIMILARITY_BACKEND`, `SIMILARITY_THRESHOLD` e `FALLBACK_SIMILARITY_THRESHOLD` assumem os valores que cada item declara; quando um item não menciona `FALLBACK_SIMILARITY_THRESHOLD`, ela não está definida e vale o padrão `0.72`.
+- `SIMILARITY_BACKEND`, `SIMILARITY_THRESHOLD`, `FALLBACK_SIMILARITY_THRESHOLD`, `DIRECT_ANSWER_THRESHOLD` e `VERIFICATION_MODEL` assumem os valores que cada item declara; quando um item não menciona uma das três últimas, ela não está definida e vale o padrão: `0.72`, `0.70` e `gpt-4.1-mini`.
 - "Chave vazia" significa `OPENAI_API_KEY` definida como texto vazio no ambiente do processo.
 - Nenhum arquivo `.env` existe no diretório de trabalho do backend nem dos comandos (`backend/`), para que nenhum valor fora do item entre na configuração.
 - Os itens de `HTTP API` respeitam o limite atual de 10 perguntas por minuto por IP; reiniciar o backend zera esse limite.
-- Nos itens CLI-EVAL-01 e CLI-EVAL-02, `OPENAI_API_KEY` é uma chave válida da OpenAI e `OPENAI_BASE_URL` não está definida.
+- Nos itens CLI-EVAL-01 e CLI-EVAL-02, `OPENAI_API_KEY` é uma chave válida da OpenAI, com acesso a `text-embedding-3-small` e a `gpt-4.1-mini`, e `OPENAI_BASE_URL` não está definida.
+- Nos itens que usam `sessao-admin`: `COOKIE_SECURE=false`, porque o backend local responde em HTTP sem TLS e um cliente HTTP não reenvia um cookie `Secure` nesse caso; `ADMIN_EMAIL` e `SMTP_HOST` não definidas (valem `admin@example.com` e vazio).
 
 **External dependencies:**
-- O dublê da API de embeddings (entregue por esta feature) é a única API de embeddings alcançada por todos os itens, exceto CLI-EVAL-01, CLI-EVAL-02 e E2E-DEMO-01.
-- A API real da OpenAI, com uma chave válida fornecida pelo dono do projeto, para CLI-EVAL-01 e CLI-EVAL-02 (uso pago, menos de US$ 0,001 por rodada).
+- O dublê da API da OpenAI (entregue por esta feature) é a única API de embeddings e de confirmação alcançada por todos os itens, exceto CLI-EVAL-01, CLI-EVAL-02 e E2E-DEMO-01.
+- A API real da OpenAI, com uma chave válida fornecida pelo dono do projeto, para CLI-EVAL-01 e CLI-EVAL-02 (uso pago: os embeddings do seed e das perguntas e a confirmação na faixa intermediária).
 - A demo publicada (frontend em `https://faq-chatbot-psi.vercel.app`, backend em `https://faq-chatbot-api.vercel.app`) rodando esta feature com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e a chave da demo, mais acesso de leitura e escrita ao banco da demo, para E2E-DEMO-01.
 
 ## Quality gates
@@ -60,15 +70,19 @@ Cada gate precisa passar para a feature ser considerada pronta.
 
 | PRD Acceptance Criterion | Covered by |
 |---|---|
-| Com `SIMILARITY_BACKEND=embedding` e `SIMILARITY_THRESHOLD=0.55`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual. | CLI-EVAL-01 |
-| Com `--dataset backend/scripts/similarity_holdout_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base. | CLI-EVAL-02 |
-| O histórico do git mostra o arquivo do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`. | REPO-HOLDOUT-03 |
-| O conjunto inédito tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito ou aos 9 de 04/12. | REPO-HOLDOUT-01, REPO-HOLDOUT-02 |
-| Com 50 itens sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 1 chamada à API de embeddings para os itens, mais 1 para a pergunta, e grava os 50 vetores. | API-BATCH-01 |
+| Com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e `DIRECT_ANSWER_THRESHOLD=0.70`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual. | CLI-EVAL-01 |
+| Com `--dataset backend/scripts/similarity_holdout_v3_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base. | CLI-EVAL-02 |
+| O histórico do git mostra o arquivo da terceira rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`. | REPO-HOLDOUT-03 |
+| O conjunto inédito da terceira rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual, depois de `normalize_text`, aos 21 casos do gabarito, aos 9 de 04/12, aos 60 das duas primeiras rodadas, aos 64 do conjunto de calibração nem às 250 paráfrases dos itens. | REPO-HOLDOUT-01, REPO-HOLDOUT-02 |
+| Cada um dos 50 itens do seed tem 5 paráfrases, e o score de um item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele: uma pergunta idêntica a uma paráfrase devolve o item dela com score 1,0. | REPO-PARAFRASES-01, CLI-SEED-01, API-PARAFRASE-01 |
+| O embedding de cada item vem do texto normalizado da pergunta seguida da resposta. Mudar a pergunta ou a resposta de um item invalida o vetor dele e apaga as paráfrases dele; mudar só a categoria ou o estado ativo mantém os dois. | API-BATCH-01, CLI-PREGEN-01, API-INVALIDATE-01, API-INVALIDATE-02, API-INVALIDATE-03, API-INVALIDATE-04, CLI-MIGRATE-01 |
+| Com score de 0,55 a 0,70, o chat responde com o item só quando a confirmação devolve `SIM`; com `NAO` ou outra resposta, responde "não encontrei". Com score de 0,70 ou mais, ou abaixo de 0,55, a confirmação não é chamada. | API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05 |
+| Com a confirmação simulada como indisponível, uma pergunta da faixa intermediária recebe "não encontrei", sem erro 500, e o log registra `Falha na confirmação da resposta, respondendo não encontrei` com o tipo e o status, sem a mensagem da API; uma pergunta com score de 0,70 ou mais continua respondida. | API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08 |
+| Com os 50 itens e as 250 paráfrases sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 3 chamadas à API de embeddings para os itens e as paráfrases (300 textos, em lotes de 100), mais 1 para a pergunta, e grava os 300 vetores. | API-BATCH-01 |
 | Se a chamada de um lote falha depois de outro lote já ter sido gravado, o lote gravado continua no banco e a consulta seguinte envia só os itens restantes. | SVC-BATCH-03, API-BATCH-02, API-BATCH-03 |
 | Com a OpenAI simulada como indisponível e `FALLBACK_SIMILARITY_THRESHOLD=0.72`, os 9 casos de 04/12 não produzem nenhuma resposta com item errado, e "Como recupero minha cenha?" continua respondido com o item "Como recupero minha senha?". | CLI-EVAL-03, API-FALLBACK-01, API-FALLBACK-02 |
 | Com `SIMILARITY_BACKEND=fuzzy`, o limiar aplicado é o de `SIMILARITY_THRESHOLD`, não o de `FALLBACK_SIMILARITY_THRESHOLD`. | API-THRESHOLD-01 |
-| `python -m scripts.gerar_embeddings` numa base com 50 itens sem vetor imprime `50 embeddings gerados, 0 já existiam`. A segunda execução imprime `0 embeddings gerados, 50 já existiam`. | CLI-PREGEN-01, CLI-PREGEN-02 |
+| `python -m scripts.gerar_embeddings` numa base com os 50 itens e as 250 paráfrases sem vetor imprime `300 embeddings gerados, 0 já existiam`. A segunda execução imprime `0 embeddings gerados, 300 já existiam`. | CLI-PREGEN-01, CLI-PREGEN-02 |
 | `python -m scripts.gerar_embeddings` sem `OPENAI_API_KEY` termina com código 1 e `OPENAI_API_KEY não definida: nada foi gerado`, sem alterar o banco. | CLI-PREGEN-03 |
 | Na demo publicada, a primeira consulta depois de zerar os embeddings responde em até 5 s, sem erro de tempo esgotado. | E2E-DEMO-01 |
 
@@ -150,17 +164,19 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 **Common given:** backend com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e sem `FALLBACK_SIMILARITY_THRESHOLD`, apontado para o dublê recém-iniciado.
 
-#### `API-BATCH-01` — a primeira consulta faz 1 requisição com os itens e 1 com a pergunta
+#### `API-BATCH-01` — a primeira consulta faz 3 requisições com os itens e as paráfrases e 1 com a pergunta
 - given: (default), dublê sem opções de falha; `seed-50-sem-vetor`
-- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - 200 OK
   - corpo `{ resposta: "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false, score ≥ 0.99 }`, com `faq_item_id` do item "Qual o prazo de entrega?"
-  - o log do dublê tem exatamente 2 requisições
-  - uma delas tem `input` com exatamente as 50 perguntas do seed normalizadas (minúsculas, sem acentos, sem pontuação, como `qual o prazo de entrega`), em qualquer ordem
-  - a outra tem `input` igual a `["qual o prazo de entrega"]`
+  - o log do dublê tem exatamente 4 requisições
+  - cada uma das 3 primeiras tem 100 textos em `input`
+  - juntos, os textos de `input` das 3 primeiras são exatamente os 300 textos do seed, cada um uma vez: os 50 dos itens, cada um a pergunta seguida da resposta, normalizadas (minúsculas, sem acentos, sem pontuação, como `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`), e as 250 paráfrases normalizadas
+  - a 4ª tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"]`
   - os 50 itens ativos têm `embedding` não nulo, com 1.536 dimensões
-- notes: 6 observações porque o critério junta a contagem de chamadas e a gravação; o dublê devolve vetores iguais para textos iguais, por isso o score fica praticamente em 1.
+  - as 250 paráfrases têm `embedding` não nulo, com 1.536 dimensões
+- notes: 8 observações porque o critério junta a contagem de chamadas, a divisão em lotes de 100 e a gravação dos 300 vetores. O dublê devolve vetores iguais para textos iguais e quase ortogonais para textos diferentes; a pergunta repete o texto do item (pergunta seguida da resposta) para que o score fique praticamente em 1, acima de 0,70, sem confirmação.
 
 #### `API-BATCH-02` — a falha do 2º lote preserva o 1º
 - given: (default), dublê iniciado com `--fail-from-call 2 --fail-status 500`; `base-150-sem-vetor`
@@ -173,22 +189,74 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - o log do backend contém `Falha na API OpenAI em find_best_match, usando fallback fuzzy`
 
 #### `API-BATCH-03` — a consulta seguinte envia só os itens restantes
-- given: (default), banco no estado deixado por API-BATCH-02 (100 itens com vetor e 50 sem), dublê reiniciado sem opções de falha
-- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- given: (default), banco no estado deixado por API-BATCH-02 (100 itens com vetor, 50 itens e as 250 paráfrases sem), dublê reiniciado sem opções de falha
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - 200 OK com `categoria: "Entrega"` e `sem_resposta: false`
-  - o log do dublê tem exatamente 2 requisições
-  - uma delas tem `input` com exatamente os textos normalizados das 50 perguntas que estavam sem vetor antes desta requisição, sem nenhum dos outros 100
-  - a outra tem `input` igual a `["qual o prazo de entrega"]`
+  - o log do dublê tem exatamente 4 requisições
+  - juntos, os textos de `input` das 3 primeiras são exatamente os 300 textos que estavam sem vetor antes desta requisição: os dos 50 itens sem vetor (pergunta seguida da resposta, normalizadas) e os das 250 paráfrases, sem nenhum dos outros 100 itens
+  - a 4ª tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"]`
   - os 150 itens ativos têm `embedding` não nulo
+  - as 250 paráfrases têm `embedding` não nulo
+- notes: 6 observações porque o critério pede ao mesmo tempo o envio só dos restantes e a gravação deles.
 
 #### `API-BATCH-04` — duas consultas simultâneas com os mesmos itens pendentes
 - given: (default), dublê sem opções de falha; `seed-50-sem-vetor`
-- when: enviar ao mesmo tempo duas requisições `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- when: enviar ao mesmo tempo duas requisições `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - as duas respostas são 200 OK, com `categoria: "Entrega"` e `sem_resposta: false`
   - os 50 itens ativos têm `embedding` não nulo
+  - as 250 paráfrases têm `embedding` não nulo
   - o log do backend não contém `Erro não tratado em POST /api/chat/ask`
+
+### Vetor do item na edição
+
+**Common given:** backend com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, sem `FALLBACK_SIMILARITY_THRESHOLD` e com `COOKIE_SECURE=false`, apontado para o dublê recém-iniciado sem opções de falha.
+
+#### `API-INVALIDATE-01` — mudar a resposta invalida só o vetor daquele item e apaga as paráfrases dele
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `PUT /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Qual o prazo de entrega?", e o corpo `{"categoria_id": <id da categoria Entrega>, "pergunta": "Qual o prazo de entrega?", "resposta": "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região.", "ativo": true}`
+- then:
+  - 200 OK, com `resposta` igual a "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."
+  - o `embedding` do item alterado não é mais o que estava gravado antes da requisição
+  - os outros 49 itens têm o mesmo `embedding` de antes da requisição
+  - o item alterado não tem nenhuma paráfrase em `faq_parafrase`
+- notes: nesta feature o vetor do item alterado fica nulo até a próxima consulta; gerar o vetor na própria gravação é da F07. As paráfrases apagadas descreviam a resposta antiga; na demo, a restauração diária da F07 devolve as do seed.
+
+#### `API-INVALIDATE-02` — a consulta seguinte gera de novo só o item alterado, com o texto novo
+- given: (default), banco no estado deixado por API-INVALIDATE-01, dublê reiniciado sem opções de falha
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."}`
+- then:
+  - 200 OK
+  - corpo `{ resposta: "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false, score ≥ 0.99 }`
+  - toda requisição do log do dublê tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 3 a 7 dias uteis dependendo da sua regiao"]`
+- notes: o score perto de 1 só acontece se o vetor gravado do item vier do texto novo (pergunta seguida da resposta nova), porque o dublê dá vetores quase ortogonais para textos diferentes.
+
+#### `API-INVALIDATE-03` — mudar a pergunta também invalida o vetor e apaga as paráfrases
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `PUT /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Como recupero minha senha?", e o corpo `{"categoria_id": <id da categoria Conta>, "pergunta": "Como redefino minha senha?", "resposta": "Clique em 'Esqueci minha senha' na tela de login e siga as instruções enviadas por e-mail.", "ativo": true}`
+- then:
+  - 200 OK, com `pergunta` igual a "Como redefino minha senha?"
+  - o `embedding` do item alterado não é mais o que estava gravado antes da requisição
+  - o item alterado não tem nenhuma paráfrase em `faq_parafrase`
+
+#### `API-INVALIDATE-04` — mudar só a categoria e o estado ativo mantém o vetor e as paráfrases
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `PUT /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Qual o prazo de entrega?", e o corpo `{"categoria_id": <id da categoria Pagamentos>, "pergunta": "Qual o prazo de entrega?", "resposta": "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", "ativo": false}`
+- then:
+  - 200 OK, com `categoria_id` igual ao id da categoria Pagamentos
+  - o corpo da resposta tem `ativo: false`
+  - o `embedding` do item é o mesmo de antes da requisição
+  - o item tem as mesmas 5 linhas em `faq_parafrase` de antes da requisição, com os mesmos `id`
+  - as 5 paráfrases do item têm o mesmo `embedding` de antes da requisição
+
+#### `API-INVALIDATE-05` — excluir o item apaga as paráfrases dele
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `DELETE /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Como recupero minha senha?"
+- then:
+  - 200 OK com corpo `{"deleted": true}`
+  - nenhuma linha de `faq_parafrase` tem o `faq_item_id` do item excluído
+  - a base tem exatamente 245 paráfrases, as mesmas de antes da requisição sem as 5 do item excluído
 
 ### Fallback léxico
 
@@ -225,6 +293,105 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - corpo `{ resposta: "Clique em 'Esqueci minha senha' na tela de login e siga as instruções enviadas por e-mail.", categoria: "Conta", sem_resposta: false, score: 0.76 }`
   - o log do dublê não tem nenhuma requisição
   - os 50 itens continuam com `embedding` nulo
+  - as 250 paráfrases continuam com `embedding` nulo
+
+### Paráfrases por item
+
+**Common given:** backend com `SIMILARITY_BACKEND` declarado pelo item, `SIMILARITY_THRESHOLD=0.55` e sem `FALLBACK_SIMILARITY_THRESHOLD`, apontado para o dublê recém-iniciado sem opções.
+
+#### `API-PARAFRASE-01` — uma pergunta igual a uma paráfrase devolve o item dela com score 1,0
+- given: (default), com `SIMILARITY_BACKEND=embedding`; `seed-50-com-vetor`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quero criar um perfil no site"}`
+- then:
+  - 200 OK
+  - corpo `{ resposta: "Acesse a página de cadastro e preencha seu e-mail e senha.", categoria: "Conta", sem_resposta: false }`, com `faq_item_id` do item "Como eu cadastro uma conta nova?"
+  - `score` arredondado a 6 casas é `1.0`
+  - o log do dublê tem exatamente 1 requisição, com `input` igual a `["quero criar um perfil no site"]`
+  - o log de confirmações do dublê não tem nenhuma requisição
+- notes: o texto da pergunta não é o texto do item; só o vetor da paráfrase "quero criar um perfil no site" dá score perto de 1, porque o dublê dá vetores quase ortogonais para textos diferentes.
+
+#### `API-PARAFRASE-02` — o hybrid não usa as paráfrases
+- given: (default), com `SIMILARITY_BACKEND=hybrid`; `seed-50-sem-vetor`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quero criar um perfil no site"}`
+- then:
+  - 200 OK
+  - o log do dublê tem exatamente 2 requisições
+  - uma delas tem `input` com exatamente os 50 textos dos itens do seed (pergunta seguida da resposta, normalizadas), em qualquer ordem
+  - a outra tem `input` igual a `["quero criar um perfil no site"]`
+  - as 250 paráfrases continuam com `embedding` nulo
+
+### Confirmação na faixa intermediária
+
+**Common given:** backend com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e sem `FALLBACK_SIMILARITY_THRESHOLD`, `DIRECT_ANSWER_THRESHOLD` nem `VERIFICATION_MODEL` (valem 0,72, 0,70 e `gpt-4.1-mini`), apontado para o dublê recém-iniciado com `--similares tests/fakes/similares_confirmacao.json` (o arquivo `backend/tests/fakes/similares_confirmacao.json`, com o dublê rodando de `backend/`); `seed-50-com-vetor`. Com esses cossenos programados, o score do item "Qual o prazo de entrega?" é 0,62 para "Quanto tempo leva pra entregar?", 0,75 para "Em quanto tempo o pedido chega?" e 0,50 para "O pedido demora a chegar?".
+
+#### `API-CONFIRM-01` — na faixa, com `SIM`, o chat responde com o item
+- given: (default), dublê sem `--confirm-answer` (a confirmação responde `SIM`)
+- when: `POST /api/chat/ask` com `{"pergunta": "Quanto tempo leva pra entregar?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false }` e `faq_item_id` do item "Qual o prazo de entrega?"
+  - `score` arredondado a 2 casas é `0.62`
+  - o log de confirmações do dublê tem exatamente 1 requisição
+  - essa requisição tem `model` igual a `"gpt-4.1-mini"`
+  - essa requisição tem `temperature` igual a 0
+
+#### `API-CONFIRM-02` — na faixa, com `NAO`, o chat responde "não encontrei"
+- given: (default), dublê com `--confirm-answer NAO`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quanto tempo leva pra entregar?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.", faq_item_id: null, categoria: null, sem_resposta: true, score: null }`
+  - o log de confirmações do dublê tem exatamente 1 requisição
+  - a mensagem de papel `user` dessa requisição contém `Quanto tempo leva pra entregar?`
+  - a mensagem de papel `user` dessa requisição contém `O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.`
+
+#### `API-CONFIRM-03` — na faixa, uma resposta fora de `SIM` e `NAO` conta como `NAO`
+- given: (default), dublê com `--confirm-answer TALVEZ`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quanto tempo leva pra entregar?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.", faq_item_id: null, categoria: null, sem_resposta: true, score: null }`
+  - o log de confirmações do dublê tem exatamente 1 requisição
+
+#### `API-CONFIRM-04` — com score de 0,70 ou mais, o chat responde sem confirmação
+- given: (default), dublê com `--confirm-answer NAO`
+- when: `POST /api/chat/ask` com `{"pergunta": "Em quanto tempo o pedido chega?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false }` e `faq_item_id` do item "Qual o prazo de entrega?"
+  - `score` arredondado a 2 casas é `0.75`
+  - o log de confirmações do dublê não tem nenhuma requisição
+- notes: o dublê responderia `NAO`; a resposta com o item mostra que a confirmação não foi consultada.
+
+#### `API-CONFIRM-05` — abaixo de 0,55, o chat responde "não encontrei" sem confirmação
+- given: (default), dublê sem `--confirm-answer` (a confirmação responderia `SIM`)
+- when: `POST /api/chat/ask` com `{"pergunta": "O pedido demora a chegar?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.", faq_item_id: null, categoria: null, sem_resposta: true, score: null }`
+  - o log de confirmações do dublê não tem nenhuma requisição
+
+#### `API-CONFIRM-06` — confirmação indisponível: a pergunta da faixa recebe "não encontrei"
+- given: (default), dublê com `--confirm-fail-status 429 --confirm-fail-code insufficient_quota`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quanto tempo leva pra entregar?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.", faq_item_id: null, categoria: null, sem_resposta: true, score: null }`
+  - o log do backend contém `Falha na confirmação da resposta, respondendo não encontrei: RateLimitError (HTTP 429)`
+  - o log do backend não contém `simulated failure`, a mensagem do corpo de erro do dublê
+  - o log do backend não contém `usando fallback fuzzy`
+  - o log de confirmações do dublê tem exatamente 1 requisição
+- notes: a falha da confirmação não leva ao `fuzzy`, porque os embeddings funcionaram (decisão do dono de 2026-12-05).
+
+#### `API-CONFIRM-07` — confirmação indisponível: a pergunta com score de 0,70 ou mais continua respondida
+- given: (default), dublê com `--confirm-fail-status 429 --confirm-fail-code insufficient_quota`
+- when: `POST /api/chat/ask` com `{"pergunta": "Em quanto tempo o pedido chega?"}`
+- then:
+  - 200 OK com corpo `{ resposta: "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false }` e `faq_item_id` do item "Qual o prazo de entrega?"
+  - o log de confirmações do dublê não tem nenhuma requisição
+
+#### `API-CONFIRM-08` — confirmação lenta: o timeout leva a "não encontrei"
+- given: (default), dublê com `--confirm-delay 8`
+- when: `POST /api/chat/ask` com `{"pergunta": "Quanto tempo leva pra entregar?"}`, medindo do envio até a resposta no cliente
+- then:
+  - 200 OK com corpo `{ resposta: "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.", faq_item_id: null, categoria: null, sem_resposta: true, score: null }`
+  - a resposta chega em menos de 8 s depois do envio
+  - o log do backend contém `Falha na confirmação da resposta, respondendo não encontrei: APITimeoutError`
+- notes: o timeout da confirmação é de 5 s por chamada; o dublê só responderia depois de 8 s.
 
 ## CLI
 
@@ -234,21 +401,24 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 **Common given:** `OPENAI_API_KEY=sk-test-stub`, `OPENAI_BASE_URL` apontando para o dublê recém-iniciado, `DATABASE_URL` apontando para o Postgres migrado.
 
-#### `CLI-PREGEN-01` — a primeira execução gera os 50 vetores
+#### `CLI-PREGEN-01` — a primeira execução gera os 300 vetores
 - given: (default), dublê sem opções de falha; `seed-50-sem-vetor`
 - when: `python -m scripts.gerar_embeddings`
 - then:
   - código de saída 0
-  - stdout contém a linha `50 embeddings gerados, 0 já existiam`
-  - o log do dublê tem exatamente 1 requisição, com as 50 perguntas do seed normalizadas em `input`
+  - stdout contém a linha `300 embeddings gerados, 0 já existiam`
+  - o log do dublê tem exatamente 3 requisições, cada uma com 100 textos em `input`
+  - juntos, os textos de `input` das 3 requisições são exatamente os 300 textos do seed, cada um uma vez: os 50 dos itens, cada um a pergunta seguida da resposta, normalizadas, e as 250 paráfrases normalizadas
   - os 50 itens ativos têm `embedding` não nulo
+  - as 250 paráfrases têm `embedding` não nulo
+- notes: 6 observações porque o critério junta a mensagem, a divisão em lotes e a gravação de itens e paráfrases.
 
 #### `CLI-PREGEN-02` — a segunda execução não gera nada
-- given: (default), dublê sem opções de falha; banco no estado deixado por CLI-PREGEN-01 (os 50 itens com vetor)
+- given: (default), dublê sem opções de falha; banco no estado deixado por CLI-PREGEN-01 (os 50 itens e as 250 paráfrases com vetor)
 - when: `python -m scripts.gerar_embeddings`
 - then:
   - código de saída 0
-  - stdout contém a linha `0 embeddings gerados, 50 já existiam`
+  - stdout contém a linha `0 embeddings gerados, 300 já existiam`
   - o log do dublê não tem nenhuma requisição
 
 #### `CLI-PREGEN-03` — sem chave, nada é gerado
@@ -258,6 +428,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - código de saída 1
   - stderr contém `OPENAI_API_KEY não definida: nada foi gerado`
   - os 50 itens continuam com `embedding` nulo
+  - as 250 paráfrases continuam com `embedding` nulo
   - o log do dublê não tem nenhuma requisição
 
 #### `CLI-PREGEN-04` — erro de rede no meio mantém os lotes concluídos
@@ -267,38 +438,88 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - código de saída 1
   - stderr contém `100 gerados antes da falha; rode de novo para concluir`
   - exatamente 100 dos 150 itens ativos têm `embedding` não nulo
+  - nenhuma das 250 paráfrases tem `embedding`
+- notes: os itens vão antes das paráfrases (ordem por `id`); o 1º lote leva só itens, e o 2º, que falha, levaria os 50 itens restantes e as 50 primeiras paráfrases.
 
 #### `CLI-PREGEN-05` — a nova execução conclui só os pendentes
 - given: (default), dublê reiniciado sem opções de falha; banco no estado deixado por CLI-PREGEN-04
 - when: `python -m scripts.gerar_embeddings`
 - then:
   - código de saída 0
-  - stdout contém a linha `50 embeddings gerados, 100 já existiam`
-  - o log do dublê tem exatamente 1 requisição, com os textos normalizados das 50 perguntas que estavam sem vetor em `input`
+  - stdout contém a linha `300 embeddings gerados, 100 já existiam`
+  - o log do dublê tem exatamente 3 requisições
+  - juntos, os textos de `input` das 3 requisições são exatamente os 300 que estavam sem vetor: os dos 50 itens sem vetor (pergunta seguida da resposta, normalizadas) e os das 250 paráfrases
   - os 150 itens ativos têm `embedding` não nulo
+  - as 250 paráfrases têm `embedding` não nulo
+- notes: 6 observações porque o critério pede ao mesmo tempo a retomada só dos pendentes e a gravação deles.
+
+### Migração dos vetores antigos
+
+#### `CLI-MIGRATE-01` — as migrations desta feature zeram os vetores gerados antes delas
+- given: `DATABASE_URL` apontando para o Postgres de `base-0001-com-vetor`
+- when: `alembic upgrade head`
+- then:
+  - código de saída 0
+  - `alembic current` mostra `0003 (head)`
+  - os 50 itens ativos têm `embedding` nulo
+  - a tabela `faq_parafrase` existe e não tem nenhuma linha
+- notes: os vetores gravados antes desta feature vieram só da pergunta; nulos, eles são gerados de novo, com pergunta e resposta, na próxima consulta ou por `python -m scripts.gerar_embeddings`. As paráfrases chegam pelo seed (CLI-SEED-02).
+
+### Seed com paráfrases
+
+**Common given:** `DATABASE_URL` apontando para o Postgres do estado que cada item declara.
+
+#### `CLI-SEED-01` — numa base vazia, o seed cria os itens e as paráfrases
+- given: (default); `base-vazia`
+- when: `python -m scripts.seed_faq`
+- then:
+  - código de saída 0
+  - stdout contém a linha `Seed concluído: 50 perguntas em 6 categorias.`
+  - stdout contém a linha `Paráfrases do seed: 250 acrescentadas.`
+  - cada um dos 50 itens tem exatamente as 5 paráfrases de `PARAFRASES_DO_SEED` (`backend/scripts/seed_faq.py`) para a pergunta dele
+  - nenhuma das 250 paráfrases tem `embedding`
+
+#### `CLI-SEED-02` — numa base populada, o seed acrescenta as paráfrases só aos itens iguais aos do seed
+- given: (default); `base-sem-parafrases`
+- when: `python -m scripts.seed_faq`
+- then:
+  - código de saída 0
+  - stdout contém a linha `Base de FAQ já populada, pulando seed.`
+  - stdout contém a linha `Paráfrases do seed: 245 acrescentadas.`
+  - o item "Qual o prazo de entrega?" não tem nenhuma paráfrase
+  - cada um dos outros 49 itens tem exatamente as 5 paráfrases de `PARAFRASES_DO_SEED` (`backend/scripts/seed_faq.py`) para a pergunta dele
+- notes: o item "Qual o prazo de entrega?" tem uma resposta diferente da do seed, como um item editado no painel.
+
+#### `CLI-SEED-03` — a segunda execução não acrescenta nada
+- given: (default); banco no estado deixado por CLI-SEED-02
+- when: `python -m scripts.seed_faq`
+- then:
+  - código de saída 0
+  - stdout contém a linha `Paráfrases do seed: 0 acrescentadas.`
+  - a base continua com exatamente 245 paráfrases
 
 ### Avaliação
 
 #### `CLI-EVAL-01` — o gabarito atual com a OpenAI real
-- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
+- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `DIRECT_ANSWER_THRESHOLD=0.70`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
 - when: `python -m scripts.eval_similarity`
 - then:
   - código de saída 0
   - a primeira linha de stdout é `Dataset: similarity_eval_dataset.json (21 casos)`
   - a linha `TOTAL` mostra `21/21`
   - a coluna "Item errado" mostra 0 em todas as categorias
-- notes: usa a API paga da OpenAI; exercitado pelo dono do projeto.
+- notes: owner-executed; manual acceptance — usa a API paga da OpenAI (embeddings e confirmação); o dono roda o comando com a chave dele e confere a saída.
 
 #### `CLI-EVAL-02` — o conjunto inédito com a OpenAI real
-- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
-- when: `python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_dataset.json`
+- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `DIRECT_ANSWER_THRESHOLD=0.70`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
+- when: `python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_v3_dataset.json`
 - then:
   - código de saída 0
-  - a primeira linha de stdout é `Dataset: similarity_holdout_dataset.json (30 casos)`
+  - a primeira linha de stdout é `Dataset: similarity_holdout_v3_dataset.json (30 casos)`
   - a linha `parafrase` mostra pelo menos `16/20` acertos
   - a linha `parafrase` mostra no máximo `1/20` em "Item errado"
   - a linha `sem_match` mostra `0/10` em "Item errado"
-- notes: usa a API paga da OpenAI; exercitado pelo dono do projeto. Em `sem_match`, qualquer resposta conta como item errado.
+- notes: owner-executed; manual acceptance — usa a API paga da OpenAI (embeddings e confirmação); o dono roda o comando com a chave dele e confere a saída. Em `sem_match`, qualquer resposta conta como item errado.
 
 #### `CLI-EVAL-03` — os 9 casos de 04/12 com a OpenAI indisponível
 - given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `FALLBACK_SIMILARITY_THRESHOLD=0.72`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê iniciado com `--fail-from-call 1 --fail-disconnect`; `seed-50-sem-vetor`
@@ -324,11 +545,35 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 **Verification mode:** Read the versioned files and the git history of a full clone of the repository; assert file content and commit ancestry. No process of the system needs to run.
 
-### Conjunto inédito
+### Paráfrases do seed
+
+#### `REPO-PARAFRASES-01` — 5 paráfrases por item, 2 curtas e 3 longas
+- given: `backend/scripts/seed_faq.py` versionado
+- when: ler `PARAFRASES_DO_SEED` e as perguntas de `SEED`
+- then:
+  - as chaves de `PARAFRASES_DO_SEED` são exatamente as 50 perguntas do seed
+  - cada chave tem exatamente 5 paráfrases
+  - as 250 paráfrases são distintas entre si depois de normalizadas (minúsculas, sem acentos, sem pontuação)
+  - nenhuma paráfrase normalizada é igual a uma pergunta do seed normalizada
+  - as 2 primeiras paráfrases de cada item têm até 12 palavras, e as 3 últimas, pelo menos 14
+
+### Conjunto de calibração
+
+#### `REPO-CALIB-01` — formato e originalidade
+- given: `backend/scripts/similarity_calibration_dataset.json` e `backend/scripts/seed_faq.py` versionados
+- when: ler o conjunto de calibração, as perguntas do seed e `PARAFRASES_DO_SEED`
+- then:
+  - o arquivo é uma lista JSON de 64 objetos, cada um só com as chaves `pergunta`, `faq_pergunta_esperada` e `tipo`
+  - a distribuição de `tipo` é exatamente 48 `"parafrase"` e 16 `"sem_match"`
+  - cada uma das 6 categorias do seed tem exatamente 8 paráfrases, contando pela categoria da pergunta esperada
+  - as 64 perguntas são distintas entre si depois de normalizadas
+  - nenhuma das 64 perguntas normalizadas é igual a uma das 250 paráfrases normalizadas
+
+### Conjunto inédito da terceira rodada
 
 #### `REPO-HOLDOUT-01` — tamanho, tipos e categorias
-- given: `backend/scripts/similarity_holdout_dataset.json` e `backend/scripts/seed_faq.py` versionados
-- when: ler o conjunto inédito e as perguntas do seed
+- given: `backend/scripts/similarity_holdout_v3_dataset.json` e `backend/scripts/seed_faq.py` versionados
+- when: ler o conjunto da terceira rodada e as perguntas do seed
 - then:
   - o arquivo é uma lista JSON de 30 objetos, cada um só com as chaves `pergunta`, `faq_pergunta_esperada` e `tipo`
   - a distribuição de `tipo` é exatamente 20 `"parafrase"` e 10 `"sem_match"`
@@ -337,29 +582,49 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - cada uma das 6 categorias do seed tem pelo menos 3 paráfrases, contando pela categoria da pergunta esperada
 
 #### `REPO-HOLDOUT-02` — nenhuma pergunta repetida
-- given: `backend/scripts/similarity_holdout_dataset.json`, `backend/scripts/similarity_eval_dataset.json` e `backend/scripts/similarity_demo_0412_dataset.json` versionados
-- when: comparar as perguntas dos três arquivos depois de normalizá-las (minúsculas, sem acentos, sem pontuação)
+- given: `backend/scripts/similarity_holdout_v3_dataset.json`, `backend/scripts/similarity_eval_dataset.json`, `backend/scripts/similarity_demo_0412_dataset.json`, `backend/scripts/similarity_holdout_dataset.json`, `backend/scripts/similarity_holdout_v2_dataset.json`, `backend/scripts/similarity_calibration_dataset.json` e `backend/scripts/seed_faq.py` versionados
+- when: comparar as perguntas da terceira rodada com as dos outros arquivos e com `PARAFRASES_DO_SEED`, depois de normalizar todas (minúsculas, sem acentos, sem pontuação)
 - then:
-  - nenhuma das 30 perguntas do conjunto inédito é igual a uma das 21 do gabarito
+  - nenhuma das 30 perguntas da terceira rodada é igual a uma das 21 do gabarito
   - nenhuma das 30 é igual a uma das 9 de 04/12
+  - nenhuma das 30 é igual a uma das 60 das duas primeiras rodadas
+  - nenhuma das 30 é igual a uma das 64 do conjunto de calibração
+  - nenhuma das 30 é igual a uma das 250 paráfrases dos itens
   - as 30 são distintas entre si
+- notes: 6 observações porque o critério lista cinco conjuntos de comparação, mais a distinção interna.
 
 #### `REPO-HOLDOUT-03` — o conjunto foi versionado antes do primeiro resultado
-- given: histórico completo do git; `docs/similarity_eval_output.txt` com a rodada do conjunto inédito registrada
-- when: localizar o commit que adicionou `backend/scripts/similarity_holdout_dataset.json` (`git log --diff-filter=A --format=%H -- backend/scripts/similarity_holdout_dataset.json`) e o primeiro commit cuja alteração em `docs/similarity_eval_output.txt` acrescenta o texto `similarity_holdout_dataset.json` (primeira linha de `git log --reverse --format=%H -S similarity_holdout_dataset.json -- docs/similarity_eval_output.txt`)
+- given: histórico completo do git; `docs/similarity_eval_output.txt` com o resultado da terceira rodada registrado
+- when: localizar o commit que adicionou `backend/scripts/similarity_holdout_v3_dataset.json` (`git log --diff-filter=A --format=%H -- backend/scripts/similarity_holdout_v3_dataset.json`) e o primeiro commit cuja alteração em `docs/similarity_eval_output.txt` acrescenta o texto `similarity_holdout_v3_dataset.json` (primeira linha de `git log --reverse --format=%H -S similarity_holdout_v3_dataset.json -- docs/similarity_eval_output.txt`)
 - then:
   - os dois commits existem
   - são commits diferentes
   - `git merge-base --is-ancestor <commit do arquivo> <commit do resultado>` termina com código 0
+- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto da terceira rodada com a API paga e commita a saída (etapa 32 do plano).
+
+#### `REPO-HOLDOUT-04` — a revisão dos rótulos cobre os 30 casos sem expor as perguntas
+- given: `backend/scripts/similarity_holdout_v3_dataset.json` e `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` versionados
+- when: ler a tabela `caso`, `tipo`, `veredito` do registro e o conjunto da terceira rodada
+- then:
+  - a tabela tem exatamente 30 linhas, com `caso` de 1 a 30, nessa ordem
+  - o `tipo` de cada linha é igual ao `tipo` do objeto na mesma posição do conjunto
+  - toda linha de tipo `parafrase` tem `veredito` igual a `responde`
+  - toda linha de tipo `sem_match` tem `veredito` igual a `nenhum item responde`
+  - nenhuma das 30 perguntas do conjunto, normalizada, aparece no texto normalizado do registro
 
 ### Documentação
 
-#### `REPO-DOCS-01` — a variável nova está documentada
+#### `REPO-DOCS-01` — as variáveis novas estão documentadas
 - given: `README.md` e `.env.example` versionados
 - when: ler a tabela de variáveis de ambiente do README e o `.env.example`
 - then:
   - a tabela de variáveis do README tem uma linha para `FALLBACK_SIMILARITY_THRESHOLD`, com o padrão `0.72`, descrita como o limiar do fuzzy quando ele atua como fallback de `embedding` ou `hybrid`
+  - a tabela tem uma linha para `DIRECT_ANSWER_THRESHOLD`, com o padrão `0.70`, descrita como o score a partir do qual o chat responde sem confirmação
+  - a tabela tem uma linha para `VERIFICATION_MODEL`, com o padrão `gpt-4.1-mini`, descrita como o modelo da confirmação
   - o `.env.example` contém a linha `FALLBACK_SIMILARITY_THRESHOLD=0.72`
+  - o `.env.example` contém a linha `DIRECT_ANSWER_THRESHOLD=0.70`
+  - o `.env.example` contém a linha `VERIFICATION_MODEL=gpt-4.1-mini`
+- notes: 6 observações porque são três variáveis, cada uma na tabela e no `.env.example`.
 
 ## E2E
 
@@ -368,10 +633,11 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 ### Primeira consulta na demo
 
 #### `E2E-DEMO-01` — a primeira consulta depois de zerar os vetores responde em até 5 s
-- given: a demo publicada rodando esta feature com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55` e a chave da demo; `demo-sem-vetor`; a página do chat aberta no navegador, com a área de digitação habilitada
+- given: a demo publicada rodando esta feature com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, sem `DIRECT_ANSWER_THRESHOLD` nem `VERIFICATION_MODEL` (valem 0,70 e `gpt-4.1-mini`) e a chave da demo; `demo-sem-vetor`; a página do chat aberta no navegador, com a área de digitação habilitada
 - when: digitar "Quanto tempo demora pra chegar meu produto?" e clicar em "Enviar"
 - then:
   - em até 5 s depois do clique, uma bolha do bot mostra "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."
   - a bolha da pergunta não mostra mensagem de erro ("Não foi possível enviar. Toque em Enviar para tentar de novo." nem "Muitas perguntas em pouco tempo. Aguarde um instante antes de tentar de novo.")
   - depois da resposta, todos os itens ativos do banco da demo têm `embedding` não nulo
-- notes: exercitado pelo dono do projeto, contra a demo publicada e com a API paga; a resposta certa para a paráfrase também mostra que respondeu a busca semântica, e não o fallback.
+  - depois da resposta, todas as paráfrases dos itens ativos têm `embedding` não nulo
+- notes: owner-executed; manual acceptance — exercitado pelo dono do projeto, contra a demo publicada e com a API paga; a resposta certa para a paráfrase também mostra que respondeu a busca semântica, e não o fallback.

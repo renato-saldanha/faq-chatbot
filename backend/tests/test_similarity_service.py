@@ -1,11 +1,21 @@
-from typing import Any
+import logging
+import random
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import numpy as np
 import pytest
-from openai import APIError
+from openai import APIError, AuthenticationError, RateLimitError
+from sqlalchemy import inspect
+from sqlalchemy.orm import make_transient_to_detached
 
+from app.models import Categoria, FaqItem, FaqParafrase
+from app.services import similarity_service
+from app.services.embedding_generator import BATCH_SIZE, EmbeddingBatch, EmbeddingBatchGenerator
 from app.services.similarity_service import (
+    ConfirmingSimilarityService,
     EmbeddingSimilarityService,
     FallbackSimilarityService,
     FuzzySimilarityService,
@@ -17,6 +27,12 @@ from app.services.similarity_service import (
 
 def _make_api_error() -> APIError:
     return APIError("falha na API", request=MagicMock(), body=None)
+
+
+def _erro_de_chave_invalida() -> AuthenticationError:
+    # a OpenAI devolve a chave mascarada com os últimos 4 caracteres na mensagem; a chave aqui é sintética
+    resposta = httpx.Response(401, request=httpx.Request("POST", "http://openai.invalid/v1/embeddings"))
+    return AuthenticationError("Incorrect API key provided: sk-test-********WXYZ.", response=resposta, body=None)
 
 
 def _make_faq_item(
@@ -42,21 +58,104 @@ def _make_faq_repository(items: list, nearest: tuple | None = None) -> AsyncMock
     repository = AsyncMock()
     repository.list_all.return_value = items
     repository.find_nearest_by_embedding.return_value = nearest
+    repository.list_parafrases_without_embedding.return_value = []
     return repository
 
 
-def _make_openai_client(embedding: list[float]) -> AsyncMock:
-    client = AsyncMock()
-    response = MagicMock()
-    response.data = [MagicMock(embedding=embedding)]
-    client.embeddings.create.return_value = response
-    return client
+class FakeGenerator:
+    """Gerador em lote falso: vetor fixo por texto (ou o vetor padrão), registra o que recebeu, falha no lote N."""
+
+    def __init__(self, vetor: list[float] | None = None, falhar_no_lote: int | None = None) -> None:
+        self.vetor = vetor if vetor is not None else [1.0, 0.0]
+        self.falhar_no_lote = falhar_no_lote
+        self.chamadas_iter: list[list[str]] = []
+        self.chamadas_generate: list[list[str]] = []
+
+    @property
+    def chamadas(self) -> list[list[str]]:
+        return self.chamadas_iter + self.chamadas_generate
+
+    async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]:
+        self.chamadas_iter.append(list(textos))
+        for numero, inicio in enumerate(range(0, len(textos), BATCH_SIZE), start=1):
+            if self.falhar_no_lote == numero:
+                raise _make_api_error()
+            lote = list(textos[inicio : inicio + BATCH_SIZE])
+            yield EmbeddingBatch("m", tuple(lote), tuple(list(self.vetor) for _ in lote))
+
+    async def generate(self, textos: Sequence[str]) -> EmbeddingBatch:
+        self.chamadas_generate.append(list(textos))
+        return EmbeddingBatch("m", tuple(textos), tuple(list(self.vetor) for _ in textos))
+
+
+def _make_generator(embedding: list[float] | None = None, falhar_no_lote: int | None = None) -> FakeGenerator:
+    return FakeGenerator(embedding, falhar_no_lote)
+
+
+def _embedding_service(generator: FakeGenerator) -> EmbeddingSimilarityService:
+    return EmbeddingSimilarityService(cast(EmbeddingBatchGenerator, generator))
+
+
+def _make_real_item(id_: int, pergunta: str, resposta: str = "Resposta.") -> FaqItem:
+    return FaqItem(id=id_, categoria_id=1, pergunta=pergunta, resposta=resposta, ativo=True, embedding=None)
+
+
+def _parafrase(id_: int, faq_item_id: int, texto: str) -> FaqParafrase:
+    return FaqParafrase(id=id_, faq_item_id=faq_item_id, texto=texto, embedding=None)
+
+
+def _repositorio_com_parafrases(parafrases: list[FaqParafrase]) -> AsyncMock:
+    repositorio = AsyncMock()
+    repositorio.list_parafrases_without_embedding.return_value = parafrases
+    return repositorio
+
+
+PRAZO = "Qual o prazo de entrega?"
+RESPOSTA_PRAZO = "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."
+TEXTO_PRAZO = "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"
+SENHA = "Como recupero minha senha?"
+RESPOSTA_SENHA = "Clique em 'Esqueci minha senha' na tela de login."
+TEXTO_SENHA = "como recupero minha senha clique em esqueci minha senha na tela de login"
+
+# Alfabeto das entradas hostis: acentos, maiúsculas, pontuação, espaços de vários tipos, marca combinante,
+# ligadura, emoji, dígitos e letras de outras escritas.
+_ALFABETO_HOSTIL = "abcxyzÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõçİß?!.,;:-'\"()[]{}/\\@#%&*_ \t\n\u00a0\u2028\u0301ﬁ😀0123456789ΩЖ"
+
+
+def _texto_hostil(rng: random.Random) -> str:
+    return "".join(rng.choice(_ALFABETO_HOSTIL) for _ in range(rng.randint(0, 40)))
+
+
+def _item_com_categoria(id_: int, pergunta: str, resposta: str, categoria: str) -> FaqItem:
+    return FaqItem(
+        id=id_,
+        categoria_id=1,
+        categoria=Categoria(nome=categoria),
+        pergunta=pergunta,
+        resposta=resposta,
+        ativo=True,
+        embedding=None,
+    )
 
 
 class TestNormalizeText:
     def test_remove_acentos_e_pontuacao(self) -> None:
         assert normalize_text("Como cancelo minha conta?") == "como cancelo minha conta"
         assert normalize_text("É possível?") == "e possivel"
+
+
+class TestTextoDoItem:
+    def test_junta_pergunta_e_resposta_normalizadas(self) -> None:
+        assert similarity_service.texto_do_item(PRAZO, RESPOSTA_PRAZO) == TEXTO_PRAZO
+
+    def test_entradas_hostis_com_semente_fixa(self) -> None:
+        # Oráculo: pergunta e resposta normalizadas em separado, unidas por um espaço quando as duas existem.
+        rng = random.Random(20261205)
+        for _ in range(500):
+            pergunta, resposta = _texto_hostil(rng), _texto_hostil(rng)
+            partes = [parte for parte in (normalize_text(pergunta), normalize_text(resposta)) if parte]
+
+            assert similarity_service.texto_do_item(pergunta, resposta) == " ".join(partes), (pergunta, resposta)
 
 
 class TestFuzzySimilarityServiceFindBestMatch:
@@ -95,51 +194,278 @@ class TestFuzzySimilarityServiceFindBestMatch:
         assert result is None
 
 
+class TestFuzzySimilarityServiceLimiar:
+    @pytest.mark.asyncio
+    async def test_fuzzy_usa_limiar_do_construtor(self) -> None:
+        item = _make_faq_item(1, "O pagamento por Pix demora quanto tempo para confirmar?", "Resposta.", "Pagamentos")
+        faq_repository = _make_faq_repository([item])
+        pergunta = "Quanto tempo demora pra chegar meu produto?"
+
+        com_072 = await FuzzySimilarityService(threshold=0.72).find_best_match(pergunta, faq_repository)
+        com_065 = await FuzzySimilarityService(threshold=0.65).find_best_match(pergunta, faq_repository)
+
+        assert com_072 is None
+        assert com_065 is not None
+        assert com_065.score == pytest.approx(0.6875)
+
+    def test_fuzzy_sem_argumento_usa_similarity_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            "app.services.similarity_service.get_settings", lambda: MagicMock(similarity_threshold=0.61)
+        )
+
+        assert FuzzySimilarityService()._threshold == 0.61
+
+    def test_fuzzy_com_limiar_explicito_ignora_similarity_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            "app.services.similarity_service.get_settings", lambda: MagicMock(similarity_threshold=0.61)
+        )
+
+        assert FuzzySimilarityService(threshold=0.0)._threshold == 0.0
+
+
 class TestEmbeddingSimilarityServiceEnsureEmbeddings:
     @pytest.mark.asyncio
     async def test_calcula_apenas_itens_sem_embedding(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
-        item_sem_embedding = _make_faq_item(1, "Como cancelo minha conta?", "Resposta.", "Conta", embedding=None)
-        item_com_embedding = _make_faq_item(2, "Como troco meu email?", "Resposta.", "Conta", embedding=[0.5, 0.5])
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        item_sem_embedding = _make_real_item(1, "Como cancelo minha conta?")
+        item_com_embedding = _make_real_item(2, "Como troco meu email?")
+        item_com_embedding.embedding = [0.5, 0.5]
         faq_repository = AsyncMock()
 
         await service.ensure_embeddings([item_sem_embedding, item_com_embedding], faq_repository)
 
         assert item_sem_embedding.embedding == [1.0, 0.0]
         assert item_com_embedding.embedding == [0.5, 0.5]
-        client.embeddings.create.assert_called_once()
-        faq_repository.save_embeddings.assert_awaited_once_with([item_sem_embedding])
+        assert generator.chamadas_iter == [["como cancelo minha conta resposta"]]
+        faq_repository.save_embedding_batch.assert_awaited_once_with([(1, [1.0, 0.0])])
 
     @pytest.mark.asyncio
-    async def test_nao_commita_quando_todos_ja_tem_embedding(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
-        item = _make_faq_item(1, "Como cancelo minha conta?", "Resposta.", "Conta", embedding=[0.1, 0.2])
+    async def test_nao_chama_gerador_nem_grava_quando_todos_ja_tem_embedding(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        item = _make_real_item(1, "Como cancelo minha conta?")
+        item.embedding = [0.1, 0.2]
         faq_repository = AsyncMock()
 
         await service.ensure_embeddings([item], faq_repository)
 
-        client.embeddings.create.assert_not_called()
-        faq_repository.save_embeddings.assert_awaited_once_with([])
+        assert generator.chamadas == []
+        faq_repository.save_embedding_batch.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_pergunta_vazia_nao_chama_openai(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
+    async def test_ensure_embeddings_50_pendentes_um_lote(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
+        faq_repository = AsyncMock()
+
+        await service.ensure_embeddings(itens, faq_repository)
+
+        assert len(generator.chamadas_iter) == 1
+        assert generator.chamadas_iter[0] == [f"pergunta numero {i} resposta" for i in range(1, 51)]
+        faq_repository.save_embedding_batch.assert_awaited_once()
+        pares = faq_repository.save_embedding_batch.await_args.args[0]
+        assert [p[0] for p in pares] == list(range(1, 51))
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_com_parafrases_300_textos_tres_lotes(self) -> None:
+        # 50 itens e 250 paráfrases sem vetor: 300 textos em lotes de 100 (PRD §6 F01).
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
+        parafrases = [_parafrase(p, (p - 1) // 5 + 1, f"Paráfrase {p}!") for p in range(1, 251)]
+        faq_repository = _repositorio_com_parafrases(parafrases)
+
+        await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert [len(textos) for textos in generator.chamadas_iter] == [300]
+        esperado = [f"pergunta numero {i} resposta" for i in range(1, 51)] + [f"parafrase {p}" for p in range(1, 251)]
+        assert generator.chamadas_iter[0] == esperado
+        faq_repository.list_parafrases_without_embedding.assert_awaited_once_with(list(range(1, 51)))
+        faq_repository.save_embedding_batch.assert_awaited_once()
+        assert [p[0] for p in faq_repository.save_embedding_batch.await_args.args[0]] == list(range(1, 51))
+        lotes_de_parafrase = [
+            [par[0] for par in chamada.args[0]]
+            for chamada in faq_repository.save_parafrase_embedding_batch.await_args_list
+        ]
+        assert lotes_de_parafrase == [list(range(1, 51)), list(range(51, 151)), list(range(151, 251))]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_sem_parafrases_por_padrao(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        faq_repository = _repositorio_com_parafrases([_parafrase(1, 1, "Paráfrase pendente")])
+
+        await service.ensure_embeddings([_make_real_item(1, "Primeira?")], faq_repository)
+
+        faq_repository.list_parafrases_without_embedding.assert_not_awaited()
+        faq_repository.save_parafrase_embedding_batch.assert_not_awaited()
+        assert generator.chamadas_iter == [["primeira resposta"]]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_com_parafrases_grava_lote_antes_da_falha(self) -> None:
+        generator = _make_generator([1.0, 0.0], falhar_no_lote=2)
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
+        parafrases = [_parafrase(p, 1, f"Paráfrase {p}") for p in range(1, 101)]
+        faq_repository = _repositorio_com_parafrases(parafrases)
+
+        with pytest.raises(APIError):
+            await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert [p[0] for p in faq_repository.save_embedding_batch.await_args.args[0]] == list(range(1, 51))
+        faq_repository.save_parafrase_embedding_batch.assert_awaited_once()
+        assert [p[0] for p in faq_repository.save_parafrase_embedding_batch.await_args.args[0]] == list(range(1, 51))
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_envia_parafrase_normalizada(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        item = _make_real_item(1, "Primeira?")
+        item.embedding = [0.5, 0.5]
+        faq_repository = _repositorio_com_parafrases([_parafrase(9, 1, "  Quanto tempo LEVA pra entregar?!  ")])
+
+        await service.ensure_embeddings([item], faq_repository, incluir_parafrases=True)
+
+        assert generator.chamadas_iter == [["quanto tempo leva pra entregar"]]
+        faq_repository.save_embedding_batch.assert_not_awaited()
+        faq_repository.save_parafrase_embedding_batch.assert_awaited_once_with([(9, [1.0, 0.0])])
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_pendentes_com_parafrases_ordenados_por_id(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(2, "Segunda?"), _make_real_item(1, "Primeira?")]
+        faq_repository = _repositorio_com_parafrases([_parafrase(8, 1, "Oito"), _parafrase(3, 2, "Tres")])
+
+        await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert generator.chamadas_iter == [["primeira resposta", "segunda resposta", "tres", "oito"]]
+
+    @pytest.mark.asyncio
+    async def test_busca_embedding_gera_as_parafrases_e_a_hibrida_nao(self) -> None:
+        item = _make_faq_item(1, "Primeira?", "Resposta.", "Conta")
+        repositorio_embedding = _make_faq_repository([item], nearest=(item, 0.1))
+        await _embedding_service(_make_generator([1.0, 0.0])).find_best_match("Primeira", repositorio_embedding)
+        repositorio_embedding.list_parafrases_without_embedding.assert_awaited_once_with([1])
+
+        repositorio_hibrido = _make_faq_repository([item])
+        hibrido = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
+        await hibrido.find_best_match("Primeira", repositorio_hibrido)
+        repositorio_hibrido.list_parafrases_without_embedding.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_grava_lote_antes_da_falha(self) -> None:
+        generator = _make_generator([1.0, 0.0], falhar_no_lote=2)
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 151)]
+        faq_repository = AsyncMock()
+
+        with pytest.raises(APIError):
+            await service.ensure_embeddings(itens, faq_repository)
+
+        faq_repository.save_embedding_batch.assert_awaited_once()
+        pares = faq_repository.save_embedding_batch.await_args.args[0]
+        assert [p[0] for p in pares] == list(range(1, 101))
+        assert all(item.embedding is not None for item in itens[:100])
+        assert all(item.embedding is None for item in itens[100:])
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_grava_cada_lote_antes_de_pedir_o_proximo(self) -> None:
+        eventos: list[str] = []
+
+        class GeradorQueRegistra(FakeGenerator):
+            async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]:
+                async for lote in super().iter_batches(textos):
+                    eventos.append(f"lote de {len(lote.textos)} entregue")
+                    yield lote
+
+        faq_repository = AsyncMock()
+        faq_repository.save_embedding_batch.side_effect = lambda pares: eventos.append(f"gravou {len(pares)}")
+        service = _embedding_service(GeradorQueRegistra())
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 151)]
+
+        await service.ensure_embeddings(itens, faq_repository)
+
+        assert eventos == ["lote de 100 entregue", "gravou 100", "lote de 50 entregue", "gravou 50"]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_pendentes_ordenados_por_id(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(3, "Terceira?"), _make_real_item(1, "Primeira?"), _make_real_item(2, "Segunda?")]
+        faq_repository = AsyncMock()
+
+        await service.ensure_embeddings(itens, faq_repository)
+
+        assert generator.chamadas_iter == [["primeira resposta", "segunda resposta", "terceira resposta"]]
+        pares = faq_repository.save_embedding_batch.await_args.args[0]
+        assert [p[0] for p in pares] == [1, 2, 3]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_envia_pergunta_e_resposta(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(2, PRAZO, RESPOSTA_PRAZO), _make_real_item(1, SENHA, RESPOSTA_SENHA)]
+
+        await service.ensure_embeddings(itens, AsyncMock())
+
+        assert generator.chamadas_iter == [[TEXTO_SENHA, TEXTO_PRAZO]]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_atribui_em_memoria_sem_marcar_como_alterado(self) -> None:
+        service = _embedding_service(_make_generator([1.0, 0.0]))
+        item = _make_real_item(1, "Como cancelo minha conta?")
+        make_transient_to_detached(item)  # como um item recém-carregado do banco: sem histórico de alterações
+        faq_repository = AsyncMock()
+
+        await service.ensure_embeddings([item], faq_repository)
+
+        assert item.embedding == [1.0, 0.0]
+        estado = inspect(item)
+        assert estado.modified is False
+        assert estado.attrs.embedding.history.has_changes() is False
+
+    @pytest.mark.asyncio
+    async def test_vector_for_usa_gerador_com_o_texto_normalizado(self) -> None:
+        generator = _make_generator([0.5, 0.5])
+        service = _embedding_service(generator)
+
+        vetor = await service.vector_for("Qual o prazo de entrega?")
+
+        assert vetor == [0.5, 0.5]
+        assert generator.chamadas_generate == [["qual o prazo de entrega"]]
+
+    @pytest.mark.asyncio
+    async def test_pergunta_vazia_nao_chama_gerador(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
         faq_repository = AsyncMock()
 
         result = await service.find_best_match("   ", faq_repository)
 
         assert result is None
-        client.embeddings.create.assert_not_called()
+        assert generator.chamadas == []
 
 
 class TestEmbeddingSimilarityServiceFindBestMatch:
     @pytest.mark.asyncio
+    async def test_pergunta_do_visitante_vai_ao_gerador_sem_resposta(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        item = _item_com_categoria(1, PRAZO, RESPOSTA_PRAZO, "Entrega")
+        faq_repository = _make_faq_repository([item], nearest=(item, 0.0))
+
+        await service.find_best_match(PRAZO, faq_repository)
+
+        assert generator.chamadas_iter == [[TEXTO_PRAZO]]
+        assert generator.chamadas_generate == [["qual o prazo de entrega"]]
+
+    @pytest.mark.asyncio
     async def test_match_via_distancia_de_cosseno(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
         service._threshold = 0.5
         item = _make_faq_item(
             1, "Como cadastro uma conta nova?", "Acesse a página de cadastro.", "Conta", embedding=[1.0, 0.0]
@@ -156,8 +482,8 @@ class TestEmbeddingSimilarityServiceFindBestMatch:
 
     @pytest.mark.asyncio
     async def test_score_abaixo_do_threshold_retorna_none(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
         service._threshold = 0.6
         item = _make_faq_item(1, "Como cadastro uma conta nova?", "Resposta.", "Conta", embedding=[1.0, 0.0])
         faq_repository = _make_faq_repository([item], nearest=(item, 0.9))
@@ -168,14 +494,14 @@ class TestEmbeddingSimilarityServiceFindBestMatch:
 
     @pytest.mark.asyncio
     async def test_sem_itens_ativos_retorna_none(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = EmbeddingSimilarityService(client)
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
         faq_repository = _make_faq_repository([])
 
         result = await service.find_best_match("Como cancelo minha conta?", faq_repository)
 
         assert result is None
-        client.embeddings.create.assert_not_called()
+        assert generator.chamadas == []
 
 
 class TestHybridSimilarityServiceCosineSimilarity:
@@ -192,8 +518,7 @@ class TestHybridSimilarityServiceCosineSimilarity:
 class TestHybridSimilarityServiceFindBestMatch:
     @pytest.mark.asyncio
     async def test_combina_score_fuzzy_e_embedding_do_mesmo_item(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        embedding_service = EmbeddingSimilarityService(client)
+        embedding_service = _embedding_service(_make_generator([1.0, 0.0]))
         fuzzy_service = FuzzySimilarityService()
         service = HybridSimilarityService(fuzzy_service, embedding_service)
         service._threshold = 0.1
@@ -216,8 +541,7 @@ class TestHybridSimilarityServiceFindBestMatch:
 
     @pytest.mark.asyncio
     async def test_pergunta_vazia(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = HybridSimilarityService(FuzzySimilarityService(), EmbeddingSimilarityService(client))
+        service = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
         faq_repository = _make_faq_repository([])
 
         result = await service.find_best_match("   ", faq_repository)
@@ -226,8 +550,7 @@ class TestHybridSimilarityServiceFindBestMatch:
 
     @pytest.mark.asyncio
     async def test_sem_itens_ativos_retorna_none(self) -> None:
-        client = _make_openai_client([1.0, 0.0])
-        service = HybridSimilarityService(FuzzySimilarityService(), EmbeddingSimilarityService(client))
+        service = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
         faq_repository = _make_faq_repository([])
 
         result = await service.find_best_match("Como cancelo minha conta?", faq_repository)
@@ -237,12 +560,40 @@ class TestHybridSimilarityServiceFindBestMatch:
 
 class TestFallbackSimilarityServiceFindBestMatch:
     @pytest.mark.asyncio
+    async def test_falha_no_lote_de_pergunta_e_resposta_cai_no_fuzzy_com_o_limiar_do_fallback(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        generator = _make_generator(falhar_no_lote=1)
+        itens = [
+            _item_com_categoria(1, SENHA, RESPOSTA_SENHA, "Conta"),
+            _item_com_categoria(2, "O pagamento por Pix demora quanto tempo para confirmar?", "Minutos.", "Pagamentos"),
+        ]
+        service = FallbackSimilarityService(_embedding_service(generator), FuzzySimilarityService(threshold=0.72))
+
+        with caplog.at_level(logging.WARNING, logger="app.services.similarity_service"):
+            acerto = await service.find_best_match("Como recupero minha cenha?", _make_faq_repository(itens))
+            barrado = await service.find_best_match(
+                "Quanto tempo demora pra chegar meu produto?", _make_faq_repository(itens)
+            )
+
+        assert generator.chamadas_iter[0][0] == TEXTO_SENHA
+        assert acerto is not None and acerto.faq_item_id == 1
+        assert acerto.score == pytest.approx(0.76)
+        assert barrado is None
+        assert "Falha na API OpenAI em find_best_match, usando fallback fuzzy" in caplog.text
+
+    @pytest.mark.asyncio
     async def test_usa_primary_quando_nao_ha_erro(self) -> None:
         item = _make_faq_item(1, "Como cadastro uma conta nova?", "Acesse a página de cadastro.", "Conta")
         faq_repository = _make_faq_repository([item])
         primary = AsyncMock()
         primary.find_best_match.return_value = MatchResult(
-            faq_item_id=1, categoria_id=1, resposta="Acesse a página de cadastro.", categoria="Conta", score=0.9
+            faq_item_id=1,
+            categoria_id=1,
+            resposta="Acesse a página de cadastro.",
+            categoria="Conta",
+            score=0.9,
+            pergunta="Como cadastro uma conta nova?",
         )
         fuzzy = FuzzySimilarityService()
         service = FallbackSimilarityService(primary, fuzzy)
@@ -279,3 +630,188 @@ class TestFallbackSimilarityServiceFindBestMatch:
         result = await service.vector_for("Como cadastro uma conta nova?")
 
         assert result == normalize_text("Como cadastro uma conta nova?")
+
+    @pytest.mark.asyncio
+    async def test_fallback_429_responde_pelo_fuzzy_e_loga(self, caplog: pytest.LogCaptureFixture) -> None:
+        item = _make_faq_item(1, "Como recupero minha senha?", "Clique em Esqueci minha senha.", "Conta")
+        faq_repository = _make_faq_repository([item])
+        resposta = httpx.Response(429, request=httpx.Request("POST", "http://openai.invalid/v1/embeddings"))
+        primary = AsyncMock()
+        primary.find_best_match.side_effect = RateLimitError("limite de gasto", response=resposta, body=None)
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+
+        with caplog.at_level(logging.WARNING):
+            result = await service.find_best_match("Como recupero minha cenha?", faq_repository)
+
+        assert result is not None
+        assert result.faq_item_id == 1
+        assert result.score == pytest.approx(0.76)
+        assert "Falha na API OpenAI em find_best_match, usando fallback fuzzy" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_log_do_fallback_traz_tipo_e_status_sem_a_mensagem_da_api(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        item = _make_faq_item(1, "Como recupero minha senha?", "Clique em Esqueci minha senha.", "Conta")
+        faq_repository = _make_faq_repository([item])
+        primary = AsyncMock()
+        primary.find_best_match.side_effect = _erro_de_chave_invalida()
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+
+        with caplog.at_level(logging.WARNING):
+            await service.find_best_match("Como recupero minha cenha?", faq_repository)
+
+        assert "AuthenticationError (HTTP 401)" in caplog.text
+        assert "WXYZ" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_log_do_fallback_em_vector_for_nao_traz_a_mensagem_da_api(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        primary = AsyncMock()
+        primary.vector_for.side_effect = _erro_de_chave_invalida()
+        service = FallbackSimilarityService(primary, FuzzySimilarityService())
+
+        with caplog.at_level(logging.WARNING):
+            await service.vector_for("Como recupero minha senha?")
+
+        assert "AuthenticationError (HTTP 401)" in caplog.text
+        assert "WXYZ" not in caplog.text
+
+
+LIMIAR_DA_BUSCA = 0.55
+LIMIAR_DA_RESPOSTA_DIRETA = 0.70
+BORDAS = [0.55, 0.5499999, 0.6999999, 0.70, 0.7000001]
+
+
+class _PrimarioComScore:
+    """Busca falsa que se comporta como a primária: `None` abaixo de 0,55, senão o item com o score dado."""
+
+    def __init__(self, score: float) -> None:
+        self.score = score
+
+    async def vector_for(self, texto: str) -> list[float]:
+        return [1.0, 0.0]
+
+    async def find_best_match(self, pergunta: str, faq_repository: Any) -> MatchResult | None:
+        if self.score < LIMIAR_DA_BUSCA:
+            return None
+        return MatchResult(
+            faq_item_id=7,
+            categoria_id=3,
+            resposta=RESPOSTA_PRAZO,
+            categoria="Entrega",
+            score=self.score,
+            pergunta=PRAZO,
+        )
+
+
+class _VerificadorFalso:
+    def __init__(self, confirma: bool) -> None:
+        self.confirma = confirma
+        self.chamadas: list[tuple[str, str, str]] = []
+
+    async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool:
+        self.chamadas.append((pergunta, item_pergunta, item_resposta))
+        return self.confirma
+
+
+def _confirmando(score: float, confirma: bool) -> tuple[ConfirmingSimilarityService, _VerificadorFalso]:
+    verificador = _VerificadorFalso(confirma)
+    servico = ConfirmingSimilarityService(
+        cast(Any, _PrimarioComScore(score)), verificador, direct_answer_threshold=LIMIAR_DA_RESPOSTA_DIRETA
+    )
+    return servico, verificador
+
+
+class TestConfirming:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("confirma", [True, False], ids=["sim", "nao"])
+    async def test_classe_de_scores_com_semente_fixa(self, confirma: bool) -> None:
+        rng = random.Random(20261205)
+        scores = [rng.random() for _ in range(1000)] + BORDAS
+        na_faixa = 0
+        for score in scores:
+            servico, verificador = _confirmando(score, confirma)
+
+            resultado = await servico.find_best_match("Quanto tempo leva pra entregar?", AsyncMock())
+
+            # Oráculo do PRD §6 F01: o modelo só é consultado na faixa de 0,55 (inclusive) a 0,70 (exclusive).
+            faixa = 0.55 <= score < 0.70
+            na_faixa += faixa
+            assert len(verificador.chamadas) == (1 if faixa else 0), score
+            if score < 0.55:
+                assert resultado is None, score
+            elif score >= 0.70:
+                assert resultado is not None and resultado.score == score, score
+            else:
+                assert (resultado is not None) is confirma, score
+        assert na_faixa >= 100, "a amostra precisa cobrir a faixa intermediária"
+
+    @pytest.mark.asyncio
+    async def test_sim_devolve_item_nao_devolve_none(self) -> None:
+        com_sim, _ = _confirmando(0.62, confirma=True)
+        com_nao, _ = _confirmando(0.62, confirma=False)
+
+        resultado = await com_sim.find_best_match("Quanto tempo leva pra entregar?", AsyncMock())
+
+        assert resultado is not None and resultado.faq_item_id == 7
+        assert await com_nao.find_best_match("Quanto tempo leva pra entregar?", AsyncMock()) is None
+
+    @pytest.mark.asyncio
+    async def test_argumentos_do_verificador(self) -> None:
+        servico, verificador = _confirmando(0.62, confirma=True)
+
+        await servico.find_best_match("  Quanto tempo LEVA pra entregar?! ", AsyncMock())
+
+        assert verificador.chamadas == [("  Quanto tempo LEVA pra entregar?! ", PRAZO, RESPOSTA_PRAZO)]
+
+    @pytest.mark.asyncio
+    async def test_vector_for_e_do_primario(self) -> None:
+        servico, _ = _confirmando(0.62, confirma=True)
+
+        assert await servico.vector_for("qualquer") == [1.0, 0.0]
+
+    @pytest.mark.asyncio
+    async def test_falha_dos_embeddings_cai_no_fuzzy_sem_confirmacao(self) -> None:
+        itens = [_make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")]
+        primario = AsyncMock()
+        primario.find_best_match.side_effect = _make_api_error()
+        verificador = _VerificadorFalso(confirma=False)
+        servico = FallbackSimilarityService(
+            ConfirmingSimilarityService(primario, verificador, direct_answer_threshold=LIMIAR_DA_RESPOSTA_DIRETA),
+            FuzzySimilarityService(threshold=0.72),
+        )
+
+        resultado = await servico.find_best_match("Como recupero minha cenha?", _make_faq_repository(itens))
+
+        assert resultado is not None and resultado.faq_item_id == 1
+        assert verificador.chamadas == []
+
+
+class TestMatchResultTrazAPerguntaDoItem:
+    @pytest.mark.asyncio
+    async def test_fuzzy(self) -> None:
+        itens = [_make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")]
+
+        resultado = await FuzzySimilarityService(threshold=0.5).find_best_match(SENHA, _make_faq_repository(itens))
+
+        assert resultado is not None and resultado.pergunta == SENHA
+
+    @pytest.mark.asyncio
+    async def test_embedding(self) -> None:
+        item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+        repositorio = _make_faq_repository([item], nearest=(item, 0.1))
+
+        resultado = await _embedding_service(_make_generator([1.0, 0.0])).find_best_match("senha", repositorio)
+
+        assert resultado is not None and resultado.pergunta == SENHA
+
+    @pytest.mark.asyncio
+    async def test_hibrida(self) -> None:
+        item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+        hibrido = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
+
+        resultado = await hibrido.find_best_match(SENHA, _make_faq_repository([item]))
+
+        assert resultado is not None and resultado.pergunta == SENHA

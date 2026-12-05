@@ -1,11 +1,10 @@
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends, Request
-from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api._deps import get_faq_repository
+from app.api._deps import get_answer_verifier, get_embedding_generator, get_faq_repository
 from app.config import get_settings
 from app.db import get_db_session
 from app.rate_limit import limiter
@@ -13,6 +12,7 @@ from app.repositories.faq_repository import FaqRepository
 from app.repositories.interacao_repository import InteracaoRepository
 from app.services.chat_service import ChatResponse, ChatService
 from app.services.similarity_service import (
+    ConfirmingSimilarityService,
     EmbeddingSimilarityService,
     FallbackSimilarityService,
     FuzzySimilarityService,
@@ -25,17 +25,28 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 @lru_cache
 def get_similarity_service() -> SimilarityService:
-    """Instância única por processo — o backend não guarda estado de request (repository é injetado por chamada)."""
-    backend = get_settings().similarity_backend
+    """Instância única por processo — o backend não guarda estado de request (repository é injetado por chamada).
+
+    O fuzzy puro usa SIMILARITY_THRESHOLD; o fuzzy que atua como fallback de embedding/hybrid usa
+    FALLBACK_SIMILARITY_THRESHOLD. Com a chave da OpenAI vazia, o fallback atende tudo e nenhum cliente é criado.
+    Com a chave, embedding e hybrid passam pela confirmação na faixa intermediária, dentro do fallback.
+    """
+    settings = get_settings()
+    backend = settings.similarity_backend
     if backend == "fuzzy":
-        return FuzzySimilarityService()
-    if backend == "embedding":
-        client = AsyncOpenAI(api_key=get_settings().openai_api_key)
-        return FallbackSimilarityService(EmbeddingSimilarityService(client), FuzzySimilarityService())
-    if backend == "hybrid":
-        client = AsyncOpenAI(api_key=get_settings().openai_api_key)
-        hybrid = HybridSimilarityService(FuzzySimilarityService(), EmbeddingSimilarityService(client))
-        return FallbackSimilarityService(hybrid, FuzzySimilarityService())
+        return FuzzySimilarityService(threshold=settings.similarity_threshold)
+    if backend in ("embedding", "hybrid"):
+        fallback = FuzzySimilarityService(threshold=settings.fallback_similarity_threshold)
+        if not settings.openai_api_key.strip():
+            return fallback
+        embedding = EmbeddingSimilarityService(get_embedding_generator())
+        primary: SimilarityService = embedding
+        if backend == "hybrid":
+            primary = HybridSimilarityService(
+                FuzzySimilarityService(threshold=settings.similarity_threshold), embedding
+            )
+        confirmando = ConfirmingSimilarityService(primary, get_answer_verifier(), settings.direct_answer_threshold)
+        return FallbackSimilarityService(confirmando, fallback)
     raise ValueError(f"SIMILARITY_BACKEND inválido: {backend!r}")
 
 
