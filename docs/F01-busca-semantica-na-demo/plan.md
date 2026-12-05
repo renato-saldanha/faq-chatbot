@@ -4,8 +4,8 @@
 - Python 3.11 com as dependências de `backend/requirements.txt` (nenhuma dependência nova; o SDK `openai==1.58.1` já lê `OPENAI_BASE_URL`).
 - PostgreSQL 16 com pgvector, migrado (`alembic upgrade head`) e com o seed de 50 itens, para rodar o backend e os comandos localmente (serviço `postgres` do Docker Compose).
 - Variáveis: `SIMILARITY_BACKEND`, `SIMILARITY_THRESHOLD`, `FALLBACK_SIMILARITY_THRESHOLD` (nova, padrão `0.72`), `OPENAI_API_KEY`, `OPENAI_MODEL`; `OPENAI_BASE_URL` apontando para o dublê local sempre que a API real não deve ser chamada.
-- Para a Stage 4: uma chave da OpenAI fornecida pelo dono do projeto (a medição é paga, abaixo de US$ 0,001 por rodada) e a stack local com o seed.
-- O conjunto inédito precisa entrar num commit anterior a qualquer medição dele: a Stage 3 versiona o arquivo sem rodá-lo, e só a Stage 4 mede.
+- Para a Stage 5: uma chave da OpenAI fornecida pelo dono do projeto (a medição é paga, abaixo de US$ 0,001 por rodada) e a stack local com o seed.
+- Cada conjunto inédito entra num commit anterior a qualquer medição dele. O da primeira rodada (Stage 3) já foi medido e gasto; o da segunda rodada já está versionado (commit `c178859`), e só a Stage 5 o mede.
 
 ### Stage 1: Configuração, cliente e gerador em lote
 
@@ -31,7 +31,7 @@
 
 **9. Casos de 04/12 versionados** - Versionar os 9 casos do teste de 04/12 no formato do gabarito atual. Ver spec, decisão D10 e seção 6.2.
 
-**10. Conjunto de avaliação inédito** - Escrever e versionar as 20 paráfrases e as 10 perguntas fora da base seguindo as regras de quantidade, categoria e originalidade, sem rodá-las contra a busca semântica antes do commit. Ver spec, decisão D13 e seção 6.2.
+**10. Conjunto de avaliação inédito** - Primeira rodada, já medida e gasta: escrever e versionar as 20 paráfrases e as 10 perguntas fora da base seguindo as regras de quantidade, categoria e originalidade, sem rodá-las contra a busca semântica antes do commit. Ver spec, decisão D13 e seção 6.2.
 
 **11. Comando de pré-geração** - Criar o comando que gera, pelo gerador em lote, os vetores de todos os itens ativos que ainda não têm, com as mensagens e os códigos de saída do PRD. Ver spec, decisão D9 e seção 5.2.
 
@@ -39,6 +39,20 @@
 
 **13. Documentação** - Registrar a variável nova na tabela do README e no `.env.example`, documentar o comando de pré-geração junto de migrations e seed na seção de deploy e atualizar as convenções de arquitetura sobre a gravação de vetores. Ver spec, seção 4 (Documentação e configuração).
 
-### Stage 4: Medição e registro (owner)
+### Stage 4: Vetor de pergunta e resposta
 
-**14. Rodadas com a OpenAI real** - Com a chave fornecida pelo dono do projeto e a stack local com o seed, rodar o gabarito atual e o conjunto inédito com a busca semântica e anexar a saída bruta das duas rodadas ao arquivo de saídas da avaliação, num commit posterior ao do conjunto inédito. Se uma meta não for atingida, diagnosticar e documentar cada falha sem ajustar limiar, seed ou parâmetro. Ver spec, Assumptions 13 e 14.
+**14. Texto do vetor do item** - Criar a função única que monta o texto do vetor de um item (a pergunta seguida da resposta, normalizadas) e usá-la na geração pendente da busca e no comando de pré-geração; a pergunta do visitante continua indo sozinha ao gerador. Ver spec, decisão D14.
+
+**15. Invalidação na edição** - Fazer a edição de um item zerar o vetor também quando a resposta muda, como já acontece com a pergunta, sem tocar no vetor quando só a categoria ou o estado ativo mudam. Ver spec, decisão D15.
+
+**16. Migration dos vetores antigos** - Criar a migration de dados que zera os vetores já gravados, que vieram só da pergunta, na subida e na descida. Ver spec, decisão D16 e seção 6.1.
+
+**17. Preparador de estado e conjunto da segunda rodada** - Gravar no estado com vetores o vetor do texto novo, acrescentar o estado do banco na revisão anterior com vetores e cobrir o arquivo da segunda rodada (já versionado) pelas regras de quantidade, categoria e originalidade, inclusive contra a primeira rodada. Ver spec, decisão D13 e seções 4 e 6.2.
+
+**18. Documentação** - Descrever nas convenções de arquitetura o texto do vetor do item e a invalidação, e avisar na seção de deploy do README que a migration zera os vetores e que a pré-geração roda depois dela. Ver spec, seção 4.
+
+### Stage 5: Medição e demo publicada (owner)
+
+**19. Rodadas com a OpenAI real** - Com a chave fornecida pelo dono do projeto e a stack local com o seed, rodar o gabarito atual e o conjunto da segunda rodada com a busca semântica e anexar a saída bruta das duas rodadas ao arquivo de saídas da avaliação, num commit posterior ao do conjunto da segunda rodada. Se uma meta não for atingida, diagnosticar e documentar cada falha sem ajustar limiar, seed ou parâmetro. Ver spec, Assumptions 13 e 14.
+
+**20. Demo publicada** - Só com as metas da etapa 19 atingidas: aplicar as migrations no banco da demo e conferir no próprio banco que os vetores ficaram nulos, configurar as variáveis da busca semântica no projeto do backend na Vercel, publicar e medir no navegador a primeira consulta depois de zerar os vetores. Ver spec, Assumptions 14, 17, 18 e 22.

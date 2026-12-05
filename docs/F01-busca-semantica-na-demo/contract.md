@@ -16,16 +16,19 @@ Estas condições descrevem o ambiente em que os itens deste contrato são exerc
 
 **Persistent state:**
 - `seed-50-sem-vetor`: a base contém exatamente as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` (Conta 10, Pagamentos 10, Suporte Técnico 10, Entrega 8, Conta Premium 6, Segurança e Privacidade 6), todos ativos e nenhum com `embedding`. Nenhum vetor produzido pelo dublê permanece quando um item usa a API real. Used by: API-THRESHOLD-01, API-THRESHOLD-02, API-THRESHOLD-03, API-BATCH-01, API-BATCH-04, API-FALLBACK-04, CLI-PREGEN-01, CLI-PREGEN-03, CLI-EVAL-01, CLI-EVAL-02, CLI-EVAL-03.
-- `seed-50-com-vetor`: os mesmos 50 itens ativos, cada um com um `embedding` de 1.536 dimensões produzido pelo dublê para o texto normalizado da sua pergunta. Used by: API-FALLBACK-01, API-FALLBACK-02.
+- `seed-50-com-vetor`: os mesmos 50 itens ativos, cada um com um `embedding` de 1.536 dimensões produzido pelo dublê para o texto do item: a pergunta seguida da resposta, normalizadas (`qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao` para o item "Qual o prazo de entrega?"). Used by: API-FALLBACK-01, API-FALLBACK-02, API-INVALIDATE-01, API-INVALIDATE-03.
 - `base-150-sem-vetor`: os 50 itens de `seed-50-sem-vetor` mais 100 itens ativos na categoria Suporte Técnico, com as perguntas `Pergunta extra de teste 001?` a `Pergunta extra de teste 100?` e a resposta `Resposta extra de teste.`; nenhum dos 150 tem `embedding`. Used by: API-BATCH-02, CLI-PREGEN-04.
+- `base-0001-com-vetor`: o banco está na revisão `0001` do Alembic (a anterior à migration desta feature), com as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` ativos, cada um com um `embedding` de 1.536 dimensões. Used by: CLI-MIGRATE-01.
+- `sessao-admin`: existe uma sessão de admin válida para `admin@example.com`, isto é, o cookie `session` devolvido por `POST /api/auth/otp/verify` no login por OTP que o backend já oferece; sem `SMTP_HOST`, o código de 6 dígitos aparece no log do backend como `OTP para admin@example.com: <código>`. O cookie vale por 8 horas. Used by: API-INVALIDATE-01, API-INVALIDATE-03.
 - `demo-sem-vetor`: no banco da demo publicada, todos os itens ativos estão sem `embedding` no início do item. Used by: E2E-DEMO-01.
 
 **Static inputs:**
 - `backend/scripts/similarity_eval_dataset.json` — o gabarito atual, sem mudança: lista JSON com os 21 casos (`pergunta`, `faq_pergunta_esperada`, `tipo`). Used by: CLI-EVAL-01, REPO-HOLDOUT-02.
-- `backend/scripts/similarity_holdout_dataset.json` — o conjunto inédito: lista JSON com 30 objetos no formato do gabarito (20 `parafrase`, 10 `sem_match`). Used by: CLI-EVAL-02, REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-HOLDOUT-03.
+- `backend/scripts/similarity_holdout_dataset.json` — o conjunto inédito da primeira rodada, sem mudança: lista JSON com 30 objetos, já medida e gasta (não volta a ser medida). Used by: REPO-HOLDOUT-02.
+- `backend/scripts/similarity_holdout_v2_dataset.json` — o conjunto inédito da segunda rodada: lista JSON com 30 objetos no formato do gabarito (20 `parafrase`, 10 `sem_match`). Used by: CLI-EVAL-02, REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-HOLDOUT-03.
 - `backend/scripts/similarity_demo_0412_dataset.json` — os 9 casos do teste de 04/12 no formato do gabarito: as 5 paráfrases ("Quero encerrar meu cadastro, como faço?", "Esqueci minha senha, e agora?", "Vocês aceitam boleto?", "Quanto tempo demora pra chegar meu produto?", "Quero falar com uma pessoa de verdade, não um robô") como `parafrase`, "Como recupero minha cenha?" como `typo` (esperado "Como recupero minha senha?"), "Quais formas de pagamento vocês aceitam?" como `caso_facil` (esperado "Quais formas de pagamento são aceitas?"), e "Qual a previsão do tempo amanhã em Marte?" e "Vocês vendem carros usados?" como `sem_match`. Used by: CLI-EVAL-03, REPO-HOLDOUT-02.
 - `backend/scripts/seed_faq.py` — a fonte do seed, com as 6 categorias e as 50 perguntas, sem mudança por esta feature. Used by: REPO-HOLDOUT-01.
-- `docs/similarity_eval_output.txt` — a saída bruta das avaliações, com a rodada do conjunto inédito anexada sob um cabeçalho que contém `similarity_holdout_dataset.json`. Used by: REPO-HOLDOUT-03.
+- `docs/similarity_eval_output.txt` — a saída bruta das avaliações, com o resultado da segunda rodada do conjunto inédito anexado sob um cabeçalho que contém `similarity_holdout_v2_dataset.json`. Used by: REPO-HOLDOUT-03.
 - `README.md` e `.env.example` — documentação e configuração de exemplo da raiz. Used by: REPO-DOCS-01.
 - `backend/scripts/nao_existe.json` — nenhum arquivo existe neste caminho. Used by: CLI-EVAL-04.
 
@@ -36,6 +39,7 @@ Estas condições descrevem o ambiente em que os itens deste contrato são exerc
 - Nenhum arquivo `.env` existe no diretório de trabalho do backend nem dos comandos (`backend/`), para que nenhum valor fora do item entre na configuração.
 - Os itens de `HTTP API` respeitam o limite atual de 10 perguntas por minuto por IP; reiniciar o backend zera esse limite.
 - Nos itens CLI-EVAL-01 e CLI-EVAL-02, `OPENAI_API_KEY` é uma chave válida da OpenAI e `OPENAI_BASE_URL` não está definida.
+- Nos itens que usam `sessao-admin`: `COOKIE_SECURE=false`, porque o backend local responde em HTTP sem TLS e um cliente HTTP não reenvia um cookie `Secure` nesse caso; `ADMIN_EMAIL` e `SMTP_HOST` não definidas (valem `admin@example.com` e vazio).
 
 **External dependencies:**
 - O dublê da API de embeddings (entregue por esta feature) é a única API de embeddings alcançada por todos os itens, exceto CLI-EVAL-01, CLI-EVAL-02 e E2E-DEMO-01.
@@ -61,9 +65,10 @@ Cada gate precisa passar para a feature ser considerada pronta.
 | PRD Acceptance Criterion | Covered by |
 |---|---|
 | Com `SIMILARITY_BACKEND=embedding` e `SIMILARITY_THRESHOLD=0.55`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual. | CLI-EVAL-01 |
-| Com `--dataset backend/scripts/similarity_holdout_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base. | CLI-EVAL-02 |
-| O histórico do git mostra o arquivo do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`. | REPO-HOLDOUT-03 |
-| O conjunto inédito tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito ou aos 9 de 04/12. | REPO-HOLDOUT-01, REPO-HOLDOUT-02 |
+| Com `--dataset backend/scripts/similarity_holdout_v2_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base. | CLI-EVAL-02 |
+| O histórico do git mostra o arquivo da segunda rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`. | REPO-HOLDOUT-03 |
+| O conjunto inédito da segunda rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito, aos 9 de 04/12 ou aos 30 da primeira rodada. | REPO-HOLDOUT-01, REPO-HOLDOUT-02 |
+| O embedding de cada item vem do texto normalizado da pergunta seguida da resposta, e mudar a resposta de um item invalida o vetor dele. | API-BATCH-01, CLI-PREGEN-01, API-INVALIDATE-01, API-INVALIDATE-02, CLI-MIGRATE-01 |
 | Com 50 itens sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 1 chamada à API de embeddings para os itens, mais 1 para a pergunta, e grava os 50 vetores. | API-BATCH-01 |
 | Se a chamada de um lote falha depois de outro lote já ter sido gravado, o lote gravado continua no banco e a consulta seguinte envia só os itens restantes. | SVC-BATCH-03, API-BATCH-02, API-BATCH-03 |
 | Com a OpenAI simulada como indisponível e `FALLBACK_SIMILARITY_THRESHOLD=0.72`, os 9 casos de 04/12 não produzem nenhuma resposta com item errado, e "Como recupero minha cenha?" continua respondido com o item "Como recupero minha senha?". | CLI-EVAL-03, API-FALLBACK-01, API-FALLBACK-02 |
@@ -152,15 +157,15 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 #### `API-BATCH-01` — a primeira consulta faz 1 requisição com os itens e 1 com a pergunta
 - given: (default), dublê sem opções de falha; `seed-50-sem-vetor`
-- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - 200 OK
   - corpo `{ resposta: "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false, score ≥ 0.99 }`, com `faq_item_id` do item "Qual o prazo de entrega?"
   - o log do dublê tem exatamente 2 requisições
-  - uma delas tem `input` com exatamente as 50 perguntas do seed normalizadas (minúsculas, sem acentos, sem pontuação, como `qual o prazo de entrega`), em qualquer ordem
-  - a outra tem `input` igual a `["qual o prazo de entrega"]`
+  - uma delas tem `input` com exatamente os 50 textos dos itens do seed, cada um a pergunta seguida da resposta, normalizadas (minúsculas, sem acentos, sem pontuação, como `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`), em qualquer ordem
+  - a outra tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"]`
   - os 50 itens ativos têm `embedding` não nulo, com 1.536 dimensões
-- notes: 6 observações porque o critério junta a contagem de chamadas e a gravação; o dublê devolve vetores iguais para textos iguais, por isso o score fica praticamente em 1.
+- notes: 6 observações porque o critério junta a contagem de chamadas e a gravação. O dublê devolve vetores iguais para textos iguais e quase ortogonais para textos diferentes; a pergunta repete o texto do item (pergunta seguida da resposta) para que o score fique praticamente em 1.
 
 #### `API-BATCH-02` — a falha do 2º lote preserva o 1º
 - given: (default), dublê iniciado com `--fail-from-call 2 --fail-status 500`; `base-150-sem-vetor`
@@ -174,21 +179,50 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 #### `API-BATCH-03` — a consulta seguinte envia só os itens restantes
 - given: (default), banco no estado deixado por API-BATCH-02 (100 itens com vetor e 50 sem), dublê reiniciado sem opções de falha
-- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - 200 OK com `categoria: "Entrega"` e `sem_resposta: false`
   - o log do dublê tem exatamente 2 requisições
-  - uma delas tem `input` com exatamente os textos normalizados das 50 perguntas que estavam sem vetor antes desta requisição, sem nenhum dos outros 100
-  - a outra tem `input` igual a `["qual o prazo de entrega"]`
+  - uma delas tem `input` com exatamente os textos (pergunta seguida da resposta, normalizadas) dos 50 itens que estavam sem vetor antes desta requisição, sem nenhum dos outros 100
+  - a outra tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"]`
   - os 150 itens ativos têm `embedding` não nulo
 
 #### `API-BATCH-04` — duas consultas simultâneas com os mesmos itens pendentes
 - given: (default), dublê sem opções de falha; `seed-50-sem-vetor`
-- when: enviar ao mesmo tempo duas requisições `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega?"}`
+- when: enviar ao mesmo tempo duas requisições `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."}`
 - then:
   - as duas respostas são 200 OK, com `categoria: "Entrega"` e `sem_resposta: false`
   - os 50 itens ativos têm `embedding` não nulo
   - o log do backend não contém `Erro não tratado em POST /api/chat/ask`
+
+### Vetor do item na edição
+
+**Common given:** backend com `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, sem `FALLBACK_SIMILARITY_THRESHOLD` e com `COOKIE_SECURE=false`, apontado para o dublê recém-iniciado sem opções de falha.
+
+#### `API-INVALIDATE-01` — mudar a resposta invalida só o vetor daquele item
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `PUT /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Qual o prazo de entrega?", e o corpo `{"categoria_id": <id da categoria Entrega>, "pergunta": "Qual o prazo de entrega?", "resposta": "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região.", "ativo": true}`
+- then:
+  - 200 OK, com `resposta` igual a "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."
+  - o `embedding` do item alterado não é mais o que estava gravado antes da requisição
+  - os outros 49 itens têm o mesmo `embedding` de antes da requisição
+- notes: nesta feature o vetor do item alterado fica nulo até a próxima consulta; gerar o vetor na própria gravação é da F07.
+
+#### `API-INVALIDATE-02` — a consulta seguinte gera de novo só o item alterado, com o texto novo
+- given: (default), banco no estado deixado por API-INVALIDATE-01, dublê reiniciado sem opções de falha
+- when: `POST /api/chat/ask` com `{"pergunta": "Qual o prazo de entrega? O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."}`
+- then:
+  - 200 OK
+  - corpo `{ resposta: "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região.", categoria: "Entrega", sem_resposta: false, score ≥ 0.99 }`
+  - toda requisição do log do dublê tem `input` igual a `["qual o prazo de entrega o prazo padrao e de 3 a 7 dias uteis dependendo da sua regiao"]`
+- notes: o score perto de 1 só acontece se o vetor gravado do item vier do texto novo (pergunta seguida da resposta nova), porque o dublê dá vetores quase ortogonais para textos diferentes.
+
+#### `API-INVALIDATE-03` — mudar a pergunta também invalida o vetor
+- given: (default); `seed-50-com-vetor`; `sessao-admin`
+- when: `PUT /api/faq/{id}` com o cookie de `sessao-admin`, onde `{id}` é o do item "Como recupero minha senha?", e o corpo `{"categoria_id": <id da categoria Conta>, "pergunta": "Como redefino minha senha?", "resposta": "Clique em 'Esqueci minha senha' na tela de login e siga as instruções enviadas por e-mail.", "ativo": true}`
+- then:
+  - 200 OK, com `pergunta` igual a "Como redefino minha senha?"
+  - o `embedding` do item alterado não é mais o que estava gravado antes da requisição
 
 ### Fallback léxico
 
@@ -240,7 +274,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 - then:
   - código de saída 0
   - stdout contém a linha `50 embeddings gerados, 0 já existiam`
-  - o log do dublê tem exatamente 1 requisição, com as 50 perguntas do seed normalizadas em `input`
+  - o log do dublê tem exatamente 1 requisição, com os textos dos 50 itens do seed em `input`, cada um a pergunta seguida da resposta, normalizadas
   - os 50 itens ativos têm `embedding` não nulo
 
 #### `CLI-PREGEN-02` — a segunda execução não gera nada
@@ -274,8 +308,19 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 - then:
   - código de saída 0
   - stdout contém a linha `50 embeddings gerados, 100 já existiam`
-  - o log do dublê tem exatamente 1 requisição, com os textos normalizados das 50 perguntas que estavam sem vetor em `input`
+  - o log do dublê tem exatamente 1 requisição, com os textos (pergunta seguida da resposta, normalizadas) dos 50 itens que estavam sem vetor em `input`
   - os 150 itens ativos têm `embedding` não nulo
+
+### Migração dos vetores antigos
+
+#### `CLI-MIGRATE-01` — a migration desta feature zera os vetores gerados antes dela
+- given: `DATABASE_URL` apontando para o Postgres de `base-0001-com-vetor`
+- when: `alembic upgrade head`
+- then:
+  - código de saída 0
+  - `alembic current` mostra `0002 (head)`
+  - os 50 itens ativos têm `embedding` nulo
+- notes: os vetores gravados antes desta feature vieram só da pergunta; nulos, eles são gerados de novo, com pergunta e resposta, na próxima consulta ou por `python -m scripts.gerar_embeddings`.
 
 ### Avaliação
 
@@ -291,10 +336,10 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 #### `CLI-EVAL-02` — o conjunto inédito com a OpenAI real
 - given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
-- when: `python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_dataset.json`
+- when: `python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_v2_dataset.json`
 - then:
   - código de saída 0
-  - a primeira linha de stdout é `Dataset: similarity_holdout_dataset.json (30 casos)`
+  - a primeira linha de stdout é `Dataset: similarity_holdout_v2_dataset.json (30 casos)`
   - a linha `parafrase` mostra pelo menos `16/20` acertos
   - a linha `parafrase` mostra no máximo `1/20` em "Item errado"
   - a linha `sem_match` mostra `0/10` em "Item errado"
@@ -324,11 +369,11 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
 
 **Verification mode:** Read the versioned files and the git history of a full clone of the repository; assert file content and commit ancestry. No process of the system needs to run.
 
-### Conjunto inédito
+### Conjunto inédito da segunda rodada
 
 #### `REPO-HOLDOUT-01` — tamanho, tipos e categorias
-- given: `backend/scripts/similarity_holdout_dataset.json` e `backend/scripts/seed_faq.py` versionados
-- when: ler o conjunto inédito e as perguntas do seed
+- given: `backend/scripts/similarity_holdout_v2_dataset.json` e `backend/scripts/seed_faq.py` versionados
+- when: ler o conjunto da segunda rodada e as perguntas do seed
 - then:
   - o arquivo é uma lista JSON de 30 objetos, cada um só com as chaves `pergunta`, `faq_pergunta_esperada` e `tipo`
   - a distribuição de `tipo` é exatamente 20 `"parafrase"` e 10 `"sem_match"`
@@ -337,21 +382,22 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - cada uma das 6 categorias do seed tem pelo menos 3 paráfrases, contando pela categoria da pergunta esperada
 
 #### `REPO-HOLDOUT-02` — nenhuma pergunta repetida
-- given: `backend/scripts/similarity_holdout_dataset.json`, `backend/scripts/similarity_eval_dataset.json` e `backend/scripts/similarity_demo_0412_dataset.json` versionados
-- when: comparar as perguntas dos três arquivos depois de normalizá-las (minúsculas, sem acentos, sem pontuação)
+- given: `backend/scripts/similarity_holdout_v2_dataset.json`, `backend/scripts/similarity_eval_dataset.json`, `backend/scripts/similarity_demo_0412_dataset.json` e `backend/scripts/similarity_holdout_dataset.json` versionados
+- when: comparar as perguntas dos quatro arquivos depois de normalizá-las (minúsculas, sem acentos, sem pontuação)
 - then:
-  - nenhuma das 30 perguntas do conjunto inédito é igual a uma das 21 do gabarito
+  - nenhuma das 30 perguntas da segunda rodada é igual a uma das 21 do gabarito
   - nenhuma das 30 é igual a uma das 9 de 04/12
+  - nenhuma das 30 é igual a uma das 30 da primeira rodada
   - as 30 são distintas entre si
 
 #### `REPO-HOLDOUT-03` — o conjunto foi versionado antes do primeiro resultado
-- given: histórico completo do git; `docs/similarity_eval_output.txt` com a rodada do conjunto inédito registrada
-- when: localizar o commit que adicionou `backend/scripts/similarity_holdout_dataset.json` (`git log --diff-filter=A --format=%H -- backend/scripts/similarity_holdout_dataset.json`) e o primeiro commit cuja alteração em `docs/similarity_eval_output.txt` acrescenta o texto `similarity_holdout_dataset.json` (primeira linha de `git log --reverse --format=%H -S similarity_holdout_dataset.json -- docs/similarity_eval_output.txt`)
+- given: histórico completo do git; `docs/similarity_eval_output.txt` com o resultado da segunda rodada registrado
+- when: localizar o commit que adicionou `backend/scripts/similarity_holdout_v2_dataset.json` (`git log --diff-filter=A --format=%H -- backend/scripts/similarity_holdout_v2_dataset.json`) e o primeiro commit cuja alteração em `docs/similarity_eval_output.txt` acrescenta o texto `similarity_holdout_v2_dataset.json` (primeira linha de `git log --reverse --format=%H -S similarity_holdout_v2_dataset.json -- docs/similarity_eval_output.txt`)
 - then:
   - os dois commits existem
   - são commits diferentes
   - `git merge-base --is-ancestor <commit do arquivo> <commit do resultado>` termina com código 0
-- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto inédito com a API paga e commita a saída (etapa 4 do plano).
+- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto da segunda rodada com a API paga e commita a saída (etapa 5 do plano).
 
 ### Documentação
 
