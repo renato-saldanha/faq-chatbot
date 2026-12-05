@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DEMO_EMAIL, LoginForm } from "@/components/domain/login-form";
 
 export default function LoginPage() {
@@ -5,6 +6,9 @@ export default function LoginPage() {
 
   return (
     <main className="page-container auth-page">
+      <Link href="/" className="auth-back-link">
+        <span aria-hidden="true">←</span> Voltar ao chat
+      </Link>
       <h1>Painel Admin</h1>
       <p className="page-subtitle">
         {demo
