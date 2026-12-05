@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import numpy as np
 import pytest
-from openai import APIError, RateLimitError
+from openai import APIError, AuthenticationError, RateLimitError
 from sqlalchemy import inspect
 from sqlalchemy.orm import make_transient_to_detached
 
@@ -24,6 +24,12 @@ from app.services.similarity_service import (
 
 def _make_api_error() -> APIError:
     return APIError("falha na API", request=MagicMock(), body=None)
+
+
+def _erro_de_chave_invalida() -> AuthenticationError:
+    # a OpenAI devolve a chave mascarada com os últimos 4 caracteres na mensagem; a chave aqui é sintética
+    resposta = httpx.Response(401, request=httpx.Request("POST", "http://openai.invalid/v1/embeddings"))
+    return AuthenticationError("Incorrect API key provided: sk-test-********WXYZ.", response=resposta, body=None)
 
 
 def _make_faq_item(
@@ -448,3 +454,33 @@ class TestFallbackSimilarityServiceFindBestMatch:
         assert result.faq_item_id == 1
         assert result.score == pytest.approx(0.76)
         assert "Falha na API OpenAI em find_best_match, usando fallback fuzzy" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_log_do_fallback_traz_tipo_e_status_sem_a_mensagem_da_api(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        item = _make_faq_item(1, "Como recupero minha senha?", "Clique em Esqueci minha senha.", "Conta")
+        faq_repository = _make_faq_repository([item])
+        primary = AsyncMock()
+        primary.find_best_match.side_effect = _erro_de_chave_invalida()
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+
+        with caplog.at_level(logging.WARNING):
+            await service.find_best_match("Como recupero minha cenha?", faq_repository)
+
+        assert "AuthenticationError (HTTP 401)" in caplog.text
+        assert "WXYZ" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_log_do_fallback_em_vector_for_nao_traz_a_mensagem_da_api(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        primary = AsyncMock()
+        primary.vector_for.side_effect = _erro_de_chave_invalida()
+        service = FallbackSimilarityService(primary, FuzzySimilarityService())
+
+        with caplog.at_level(logging.WARNING):
+            await service.vector_for("Como recupero minha senha?")
+
+        assert "AuthenticationError (HTTP 401)" in caplog.text
+        assert "WXYZ" not in caplog.text

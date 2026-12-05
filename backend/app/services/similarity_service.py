@@ -232,13 +232,20 @@ class FallbackSimilarityService(SimilarityService):
     async def vector_for(self, texto: str) -> object:
         try:
             return await self._primary.vector_for(texto)
-        except APIError:
-            logger.warning("Falha na API OpenAI em vector_for, usando fallback fuzzy", exc_info=True)
+        except APIError as exc:
+            logger.warning("Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", _motivo_da_falha(exc))
             return await self._fuzzy.vector_for(texto)
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         try:
             return await self._primary.find_best_match(pergunta, faq_repository)
-        except APIError:
-            logger.warning("Falha na API OpenAI em find_best_match, usando fallback fuzzy", exc_info=True)
+        except APIError as exc:
+            logger.warning("Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", _motivo_da_falha(exc))
             return await self._fuzzy.find_best_match(pergunta, faq_repository)
+
+
+def _motivo_da_falha(exc: APIError) -> str:
+    # Só o tipo e o status, sem a mensagem nem o traceback: a OpenAI devolve na mensagem
+    # a chave mascarada com os últimos caracteres (Regra 22; mesmo padrão de scripts/gerar_embeddings.py).
+    status = getattr(exc, "status_code", None)
+    return f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
