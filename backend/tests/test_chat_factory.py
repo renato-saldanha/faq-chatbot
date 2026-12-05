@@ -5,6 +5,7 @@ import pytest
 
 from app.api import chat
 from app.services.similarity_service import (
+    ConfirmingSimilarityService,
     EmbeddingSimilarityService,
     FallbackSimilarityService,
     FuzzySimilarityService,
@@ -25,17 +26,22 @@ def _configurar(
     chave: str = "sk-test",
     limiar: float = 0.55,
     limiar_fallback: float = 0.72,
+    limiar_direto: float = 0.70,
 ) -> MagicMock:
     configuracao = SimpleNamespace(
         similarity_backend=backend,
         similarity_threshold=limiar,
         fallback_similarity_threshold=limiar_fallback,
+        direct_answer_threshold=limiar_direto,
         openai_api_key=chave,
     )
     monkeypatch.setattr(chat, "get_settings", lambda: configuracao)
     gerador = MagicMock(name="gerador")
     fabrica = MagicMock(return_value=gerador)
     monkeypatch.setattr(chat, "get_embedding_generator", fabrica)
+    fabrica_do_verificador = MagicMock(return_value=MagicMock(name="verificador"))
+    monkeypatch.setattr(chat, "get_answer_verifier", fabrica_do_verificador)
+    fabrica.verificador = fabrica_do_verificador
     return fabrica
 
 
@@ -47,26 +53,43 @@ def test_fuzzy_usa_similarity_threshold(monkeypatch: pytest.MonkeyPatch) -> None
     assert isinstance(service, FuzzySimilarityService)
     assert service._threshold == 0.65
     fabrica.assert_not_called()
+    fabrica.verificador.assert_not_called()
 
 
-def test_embedding_com_chave_usa_fallback_072(monkeypatch: pytest.MonkeyPatch) -> None:
-    _configurar(monkeypatch, "embedding")
-
-    service = chat.get_similarity_service()
-
-    assert isinstance(service, FallbackSimilarityService)
-    assert isinstance(service._primary, EmbeddingSimilarityService)
-    assert service._fuzzy._threshold == 0.72
-
-
-def test_hybrid_com_chave_usa_fallback_072(monkeypatch: pytest.MonkeyPatch) -> None:
-    _configurar(monkeypatch, "hybrid", limiar=0.55)
+def test_embedding_com_chave_confirma_e_usa_fallback_072(monkeypatch: pytest.MonkeyPatch) -> None:
+    fabrica = _configurar(monkeypatch, "embedding")
 
     service = chat.get_similarity_service()
 
     assert isinstance(service, FallbackSimilarityService)
-    assert isinstance(service._primary, HybridSimilarityService)
+    assert isinstance(service._primary, ConfirmingSimilarityService)
+    assert isinstance(service._primary._primary, EmbeddingSimilarityService)
+    assert service._primary._verifier is fabrica.verificador.return_value
+    assert service._primary._direct_answer_threshold == 0.70
     assert service._fuzzy._threshold == 0.72
+
+
+def test_hybrid_com_chave_confirma_e_usa_fallback_072(monkeypatch: pytest.MonkeyPatch) -> None:
+    fabrica = _configurar(monkeypatch, "hybrid", limiar=0.55)
+
+    service = chat.get_similarity_service()
+
+    assert isinstance(service, FallbackSimilarityService)
+    assert isinstance(service._primary, ConfirmingSimilarityService)
+    assert isinstance(service._primary._primary, HybridSimilarityService)
+    assert service._primary._verifier is fabrica.verificador.return_value
+    assert service._primary._direct_answer_threshold == 0.70
+    assert service._fuzzy._threshold == 0.72
+
+
+def test_direct_answer_threshold_configuravel(monkeypatch: pytest.MonkeyPatch) -> None:
+    _configurar(monkeypatch, "embedding", limiar_direto=0.80)
+
+    service = chat.get_similarity_service()
+
+    assert isinstance(service, FallbackSimilarityService)
+    assert isinstance(service._primary, ConfirmingSimilarityService)
+    assert service._primary._direct_answer_threshold == 0.80
 
 
 @pytest.mark.parametrize("backend", ["embedding", "hybrid"])
@@ -81,6 +104,7 @@ def test_chave_vazia_nao_cria_cliente_e_usa_fuzzy_072(
     assert isinstance(service, FuzzySimilarityService)
     assert service._threshold == 0.72
     fabrica.assert_not_called()
+    fabrica.verificador.assert_not_called()
 
 
 def test_fallback_threshold_configuravel(monkeypatch: pytest.MonkeyPatch) -> None:

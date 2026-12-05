@@ -15,6 +15,7 @@ from app.models import Categoria, FaqItem, FaqParafrase
 from app.services import similarity_service
 from app.services.embedding_generator import BATCH_SIZE, EmbeddingBatch, EmbeddingBatchGenerator
 from app.services.similarity_service import (
+    ConfirmingSimilarityService,
     EmbeddingSimilarityService,
     FallbackSimilarityService,
     FuzzySimilarityService,
@@ -587,7 +588,12 @@ class TestFallbackSimilarityServiceFindBestMatch:
         faq_repository = _make_faq_repository([item])
         primary = AsyncMock()
         primary.find_best_match.return_value = MatchResult(
-            faq_item_id=1, categoria_id=1, resposta="Acesse a página de cadastro.", categoria="Conta", score=0.9
+            faq_item_id=1,
+            categoria_id=1,
+            resposta="Acesse a página de cadastro.",
+            categoria="Conta",
+            score=0.9,
+            pergunta="Como cadastro uma conta nova?",
         )
         fuzzy = FuzzySimilarityService()
         service = FallbackSimilarityService(primary, fuzzy)
@@ -671,3 +677,141 @@ class TestFallbackSimilarityServiceFindBestMatch:
 
         assert "AuthenticationError (HTTP 401)" in caplog.text
         assert "WXYZ" not in caplog.text
+
+
+LIMIAR_DA_BUSCA = 0.55
+LIMIAR_DA_RESPOSTA_DIRETA = 0.70
+BORDAS = [0.55, 0.5499999, 0.6999999, 0.70, 0.7000001]
+
+
+class _PrimarioComScore:
+    """Busca falsa que se comporta como a primária: `None` abaixo de 0,55, senão o item com o score dado."""
+
+    def __init__(self, score: float) -> None:
+        self.score = score
+
+    async def vector_for(self, texto: str) -> list[float]:
+        return [1.0, 0.0]
+
+    async def find_best_match(self, pergunta: str, faq_repository: Any) -> MatchResult | None:
+        if self.score < LIMIAR_DA_BUSCA:
+            return None
+        return MatchResult(
+            faq_item_id=7,
+            categoria_id=3,
+            resposta=RESPOSTA_PRAZO,
+            categoria="Entrega",
+            score=self.score,
+            pergunta=PRAZO,
+        )
+
+
+class _VerificadorFalso:
+    def __init__(self, confirma: bool) -> None:
+        self.confirma = confirma
+        self.chamadas: list[tuple[str, str, str]] = []
+
+    async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool:
+        self.chamadas.append((pergunta, item_pergunta, item_resposta))
+        return self.confirma
+
+
+def _confirmando(score: float, confirma: bool) -> tuple[ConfirmingSimilarityService, _VerificadorFalso]:
+    verificador = _VerificadorFalso(confirma)
+    servico = ConfirmingSimilarityService(
+        cast(Any, _PrimarioComScore(score)), verificador, direct_answer_threshold=LIMIAR_DA_RESPOSTA_DIRETA
+    )
+    return servico, verificador
+
+
+class TestConfirming:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("confirma", [True, False], ids=["sim", "nao"])
+    async def test_classe_de_scores_com_semente_fixa(self, confirma: bool) -> None:
+        rng = random.Random(20261205)
+        scores = [rng.random() for _ in range(1000)] + BORDAS
+        na_faixa = 0
+        for score in scores:
+            servico, verificador = _confirmando(score, confirma)
+
+            resultado = await servico.find_best_match("Quanto tempo leva pra entregar?", AsyncMock())
+
+            # Oráculo do PRD §6 F01: o modelo só é consultado na faixa de 0,55 (inclusive) a 0,70 (exclusive).
+            faixa = 0.55 <= score < 0.70
+            na_faixa += faixa
+            assert len(verificador.chamadas) == (1 if faixa else 0), score
+            if score < 0.55:
+                assert resultado is None, score
+            elif score >= 0.70:
+                assert resultado is not None and resultado.score == score, score
+            else:
+                assert (resultado is not None) is confirma, score
+        assert na_faixa >= 100, "a amostra precisa cobrir a faixa intermediária"
+
+    @pytest.mark.asyncio
+    async def test_sim_devolve_item_nao_devolve_none(self) -> None:
+        com_sim, _ = _confirmando(0.62, confirma=True)
+        com_nao, _ = _confirmando(0.62, confirma=False)
+
+        resultado = await com_sim.find_best_match("Quanto tempo leva pra entregar?", AsyncMock())
+
+        assert resultado is not None and resultado.faq_item_id == 7
+        assert await com_nao.find_best_match("Quanto tempo leva pra entregar?", AsyncMock()) is None
+
+    @pytest.mark.asyncio
+    async def test_argumentos_do_verificador(self) -> None:
+        servico, verificador = _confirmando(0.62, confirma=True)
+
+        await servico.find_best_match("  Quanto tempo LEVA pra entregar?! ", AsyncMock())
+
+        assert verificador.chamadas == [("  Quanto tempo LEVA pra entregar?! ", PRAZO, RESPOSTA_PRAZO)]
+
+    @pytest.mark.asyncio
+    async def test_vector_for_e_do_primario(self) -> None:
+        servico, _ = _confirmando(0.62, confirma=True)
+
+        assert await servico.vector_for("qualquer") == [1.0, 0.0]
+
+    @pytest.mark.asyncio
+    async def test_falha_dos_embeddings_cai_no_fuzzy_sem_confirmacao(self) -> None:
+        itens = [_make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")]
+        primario = AsyncMock()
+        primario.find_best_match.side_effect = _make_api_error()
+        verificador = _VerificadorFalso(confirma=False)
+        servico = FallbackSimilarityService(
+            ConfirmingSimilarityService(primario, verificador, direct_answer_threshold=LIMIAR_DA_RESPOSTA_DIRETA),
+            FuzzySimilarityService(threshold=0.72),
+        )
+
+        resultado = await servico.find_best_match("Como recupero minha cenha?", _make_faq_repository(itens))
+
+        assert resultado is not None and resultado.faq_item_id == 1
+        assert verificador.chamadas == []
+
+
+class TestMatchResultTrazAPerguntaDoItem:
+    @pytest.mark.asyncio
+    async def test_fuzzy(self) -> None:
+        itens = [_make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")]
+
+        resultado = await FuzzySimilarityService(threshold=0.5).find_best_match(SENHA, _make_faq_repository(itens))
+
+        assert resultado is not None and resultado.pergunta == SENHA
+
+    @pytest.mark.asyncio
+    async def test_embedding(self) -> None:
+        item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+        repositorio = _make_faq_repository([item], nearest=(item, 0.1))
+
+        resultado = await _embedding_service(_make_generator([1.0, 0.0])).find_best_match("senha", repositorio)
+
+        assert resultado is not None and resultado.pergunta == SENHA
+
+    @pytest.mark.asyncio
+    async def test_hibrida(self) -> None:
+        item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+        hibrido = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
+
+        resultado = await hibrido.find_best_match(SENHA, _make_faq_repository([item]))
+
+        assert resultado is not None and resultado.pergunta == SENHA

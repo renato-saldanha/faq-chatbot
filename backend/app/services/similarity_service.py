@@ -4,7 +4,7 @@ import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from openai import APIError
 from rapidfuzz import fuzz
@@ -25,6 +25,8 @@ class MatchResult:
     resposta: str
     categoria: str
     score: float
+    # A pergunta cadastrada do item: a confirmação mostra ao modelo a pergunta e a resposta dele.
+    pergunta: str
 
 
 def normalize_text(texto: str) -> str:
@@ -126,6 +128,7 @@ class FuzzySimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=best_item.categoria.nome,
             score=best_score,
+            pergunta=best_item.pergunta,
         )
 
 
@@ -203,6 +206,7 @@ class EmbeddingSimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=categoria.nome,
             score=score,
+            pergunta=best_item.pergunta,
         )
 
 
@@ -260,6 +264,7 @@ class HybridSimilarityService(SimilarityService):
             resposta=best_item.resposta,
             categoria=best_item.categoria.nome,
             score=best_score,
+            pergunta=best_item.pergunta,
         )
 
     @staticmethod
@@ -270,6 +275,38 @@ class HybridSimilarityService(SimilarityService):
         if norm_a == 0.0 or norm_b == 0.0:
             return 0.0
         return dot / (norm_a * norm_b)
+
+
+class Verificador(Protocol):
+    """O que a camada de confirmação precisa do `AnswerVerifier` (app/services/answer_verifier.py)."""
+
+    async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool: ...
+
+
+class ConfirmingSimilarityService(SimilarityService):
+    """Responde direto a partir de `direct_answer_threshold`; abaixo dele, só com a confirmação do modelo (PRD §6 F01).
+
+    A busca envolvida já devolve `None` abaixo de `SIMILARITY_THRESHOLD`, então o modelo só é consultado na faixa
+    intermediária. Sem o `SIM`, inclusive quando a confirmação falha, a resposta é "não encontrei" (`None`), nunca o
+    item sem confirmação. Uma falha dos embeddings sobe sem passar pelo modelo e o `FallbackSimilarityService`, que
+    envolve esta camada, responde pelo fuzzy.
+    """
+
+    def __init__(self, primary: SimilarityService, verifier: Verificador, direct_answer_threshold: float) -> None:
+        self._primary = primary
+        self._verifier = verifier
+        self._direct_answer_threshold = direct_answer_threshold
+
+    async def vector_for(self, texto: str) -> object:
+        return await self._primary.vector_for(texto)
+
+    async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
+        match = await self._primary.find_best_match(pergunta, faq_repository)
+        if match is None or match.score >= self._direct_answer_threshold:
+            return match
+        if await self._verifier.verify(pergunta, match.pergunta, match.resposta):
+            return match
+        return None
 
 
 class FallbackSimilarityService(SimilarityService):

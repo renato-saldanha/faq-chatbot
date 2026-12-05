@@ -8,6 +8,7 @@ from app.auth.jwt import decode_session_token
 from app.config import get_settings
 from app.db import get_db_session
 from app.repositories.faq_repository import FaqRepository
+from app.services.answer_verifier import AnswerVerifier
 from app.services.embedding_generator import EmbeddingBatchGenerator
 
 OPENAI_TIMEOUT_SECONDS = 10.0
@@ -48,3 +49,9 @@ def get_openai_client() -> AsyncOpenAI:
 def get_embedding_generator() -> EmbeddingBatchGenerator:
     """Gerador em lote único por processo; ponto de montagem que F02 (cache) e F07 vão reaproveitar."""
     return EmbeddingBatchGenerator(get_openai_client(), get_settings().openai_model)
+
+
+@lru_cache
+def get_answer_verifier() -> AnswerVerifier:
+    """Confirmação única por processo, com o mesmo cliente dos embeddings e o modelo de VERIFICATION_MODEL."""
+    return AnswerVerifier(get_openai_client(), get_settings().verification_model)

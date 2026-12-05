@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api._deps import get_embedding_generator, get_faq_repository
+from app.api._deps import get_answer_verifier, get_embedding_generator, get_faq_repository
 from app.config import get_settings
 from app.db import get_db_session
 from app.rate_limit import limiter
@@ -12,6 +12,7 @@ from app.repositories.faq_repository import FaqRepository
 from app.repositories.interacao_repository import InteracaoRepository
 from app.services.chat_service import ChatResponse, ChatService
 from app.services.similarity_service import (
+    ConfirmingSimilarityService,
     EmbeddingSimilarityService,
     FallbackSimilarityService,
     FuzzySimilarityService,
@@ -28,6 +29,7 @@ def get_similarity_service() -> SimilarityService:
 
     O fuzzy puro usa SIMILARITY_THRESHOLD; o fuzzy que atua como fallback de embedding/hybrid usa
     FALLBACK_SIMILARITY_THRESHOLD. Com a chave da OpenAI vazia, o fallback atende tudo e nenhum cliente é criado.
+    Com a chave, embedding e hybrid passam pela confirmação na faixa intermediária, dentro do fallback.
     """
     settings = get_settings()
     backend = settings.similarity_backend
@@ -38,10 +40,13 @@ def get_similarity_service() -> SimilarityService:
         if not settings.openai_api_key.strip():
             return fallback
         embedding = EmbeddingSimilarityService(get_embedding_generator())
-        if backend == "embedding":
-            return FallbackSimilarityService(embedding, fallback)
-        hybrid = HybridSimilarityService(FuzzySimilarityService(threshold=settings.similarity_threshold), embedding)
-        return FallbackSimilarityService(hybrid, fallback)
+        primary: SimilarityService = embedding
+        if backend == "hybrid":
+            primary = HybridSimilarityService(
+                FuzzySimilarityService(threshold=settings.similarity_threshold), embedding
+            )
+        confirmando = ConfirmingSimilarityService(primary, get_answer_verifier(), settings.direct_answer_threshold)
+        return FallbackSimilarityService(confirmando, fallback)
     raise ValueError(f"SIMILARITY_BACKEND inválido: {backend!r}")
 
 
