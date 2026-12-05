@@ -172,7 +172,7 @@ Em alto nível:
   - Imprime `N embeddings gerados, M já existiam`.
 - **Conjunto de avaliação inédito:**
   - Primeira rodada: `backend/scripts/similarity_holdout_dataset.json`, medida em 2026-12-05 com o vetor só da pergunta. Resultado: 13 de 20 paráfrases corretas e 4 de 20 com item errado, meta não atingida (registro e diagnóstico em `docs/similarity_eval_output.txt`). O conjunto foi gasto: não volta a ser usado para medir nem para ajustar.
-  - Segunda rodada: `backend/scripts/similarity_holdout_v2_dataset.json`, no mesmo formato do gabarito atual, que mede o vetor de pergunta e resposta.
+  - Segunda rodada: `backend/scripts/similarity_holdout_v2_dataset.json`, no mesmo formato do gabarito atual, que mede o vetor de pergunta e resposta. Medida em 2026-12-05. Resultado: 6 de 20 paráfrases corretas e 6 de 20 com item errado, meta não atingida; o gabarito ficou em 21 de 21. No mesmo conjunto, o vetor só da pergunta teria 6 de 20 corretas e 7 de 20 com item errado. Quatro casos do conjunto têm um item esperado que não responde a pergunta; lidos com o item certo, o resultado seria 8 de 20 corretas e 4 de 20 com item errado, ainda abaixo da meta (registro e diagnóstico em `docs/similarity_eval_output.txt`). O conjunto foi gasto.
   - Conteúdo de cada rodada: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito, os 9 do teste de 04/12 nem os casos de uma rodada anterior.
   - Cada arquivo é versionado em commit anterior à primeira medição dele. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
   - Se a meta não for atingida, as falhas são diagnosticadas caso a caso e documentadas. Um eventual ajuste exige uma nova rodada inédita.

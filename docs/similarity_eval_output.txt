@@ -338,3 +338,306 @@ Leitura, sem ajuste:
 - O vetor de cada item vem só do texto normalizado da pergunta do seed (EmbeddingSimilarityService.ensure_embeddings).
   As paráfrases que falharam usam palavras que a pergunta do item não tem: "dinheiro de volta" e "reembolso",
   "dividir o valor em várias vezes" e "parcelar", "protocolo" e "chamado".
+
+==================================================================
+F01 — SEGUNDA RODADA COM A OPENAI REAL (2026-12-05, UTC)
+==================================================================
+Configuração: SIMILARITY_BACKEND=embedding, SIMILARITY_THRESHOLD=0.55, modelo text-embedding-3-small, vetor do item
+gerado da pergunta seguida da resposta (spec da F01, D14; commit 7ed855d). Banco local descartável na revisão 0002,
+com o estado seed-50-sem-vetor (python -m tests.fakes.prepare_state seed-50-sem-vetor) antes de cada rodada.
+Rodado pelo agente a pedido do dono do projeto, com a chave da demo, a partir de backend/, entre 03:55 e 03:56 UTC.
+Nenhuma linha de fallback no stderr das duas rodadas: todas as consultas usaram a OpenAI.
+
+------------------------------------------------------------------
+CLI-EVAL-01 — gabarito atual: python -m scripts.eval_similarity
+------------------------------------------------------------------
+Dataset: similarity_eval_dataset.json (21 casos)
+Tipo         Acerto  Score   Latência   Pergunta
+------------------------------------------------------------------------------------------
+caso_facil   OK      0.86    2449.95ms  Como eu cadastro uma conta nova?
+caso_facil   OK      0.79     595.23ms  Como recupero minha senha?
+caso_facil   OK      0.81     431.21ms  Como cancelo minha conta?
+caso_facil   OK      0.85    1006.29ms  Quais formas de pagamento são aceitas?
+caso_facil   OK      0.70     712.14ms  Como solicito reembolso?
+caso_facil   OK      0.81     445.85ms  O aplicativo não abre, o que faço?
+caso_facil   OK      0.73     414.28ms  Qual o prazo de entrega?
+caso_facil   OK      0.82     435.67ms  Como rastreio meu pedido?
+caso_facil   OK      0.80     692.50ms  O que está incluso no plano Premium?
+caso_facil   OK      0.83     428.86ms  Meus dados são compartilhados com terceiros?
+parafrase    OK      0.77     431.12ms  Quero encerrar meu cadastro, como faço?
+parafrase    OK      0.71     759.81ms  Esqueci minha senha, e agora?
+parafrase    OK      0.70     394.03ms  Vocês aceitam boleto?
+parafrase    OK      0.60     405.08ms  Quanto tempo demora pra chegar meu produto?
+parafrase    OK      0.57     478.05ms  Quero falar com uma pessoa de verdade, não um
+typo         OK      0.58     539.61ms  Como recupero minha cenha?
+typo         OK      0.71     422.10ms  Qauis formas de pagameto são aceitas?
+typo         OK      0.68     444.24ms  Como cadastro uma conta noba?
+typo         OK      0.73     398.45ms  Qual o horario de atendimeto?
+typo         OK      0.64     413.28ms  Como rastrio meu pedid?
+sem_match    OK      -        420.23ms  Qual a previsão do tempo amanhã em Marte?
+
+Categoria       Acurácia     Casos   Item errado
+------------------------------------------------
+caso_facil       100.0%      10/10   0/10
+parafrase        100.0%      5/5     0/5
+typo             100.0%      5/5     0/5
+sem_match        100.0%      1/1     0/1
+------------------------------------------------
+TOTAL            100.0%      21/21   0/21
+Latência média: 605.62ms
+
+------------------------------------------------------------------
+CLI-EVAL-02 — conjunto inédito da segunda rodada (similarity_holdout_v2_dataset.json), primeira medição:
+python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_v2_dataset.json
+------------------------------------------------------------------
+Dataset: similarity_holdout_v2_dataset.json (30 casos)
+Tipo         Acerto  Score   Latência   Pergunta
+------------------------------------------------------------------------------------------
+parafrase    OK      0.69    1185.46ms  Esqueci a senha do meu login e agora não cons
+parafrase    FALHOU  0.62     440.61ms  Quero deixar minha conta mais protegida, pedi
+parafrase    OK      0.58     498.84ms  Minha esposa e eu dividimos o mesmo e-mail, c
+parafrase    FALHOU  -        450.86ms  O fogão que eu quero custa uns dois mil reais
+parafrase    FALHOU  -        407.16ms  Preciso da NF desse pedido para a contabilida
+parafrase    OK      0.73     541.80ms  Paguei com Pix agora há pouco e o pedido cont
+parafrase    FALHOU  -        470.22ms  Tentei abrir a página agora e ela nem carrega
+parafrase    FALHOU  -        605.02ms  Até que horas vocês respondem por aqui? Preci
+parafrase    FALHOU  0.58     415.63ms  Abri uma solicitação na semana passada e não 
+parafrase    OK      0.72     387.57ms  Onde consigo ver por onde anda a minha encome
+parafrase    FALHOU  -        385.90ms  Moro numa cidade pequena no interior do Amazo
+parafrase    FALHOU  0.58     404.17ms  Ninguém fica em casa durante o dia pra recebe
+parafrase    FALHOU  -        411.72ms  Abri a caixa e veio uma camiseta de outra cor
+parafrase    FALHOU  -        410.34ms  Encomendei um liquidificador e, quando abri o
+parafrase    FALHOU  -        391.84ms  Meu irmão quer que eu assine o Premium junto 
+parafrase    OK      0.74     410.30ms  Se a cobrança do Premium vencer e eu pagar só
+parafrase    FALHOU  0.60     410.00ms  Li que uma loja foi invadida e vazou o número
+parafrase    OK      0.63     393.32ms  Depois que finalizo a compra, o número do meu
+parafrase    FALHOU  0.62     424.38ms  Apareceu na minha caixa de entrada um aviso d
+parafrase    FALHOU  0.58     374.80ms  Chegou uma mensagem dizendo ser da loja, pedi
+sem_match    OK      -        369.76ms  Onde eu coloco o cupom de desconto que ganhei
+sem_match    OK      -        394.11ms  O aplicativo tem modo escuro? Minha vista can
+sem_match    OK      -        395.00ms  O produto que eu queria aparece como esgotado
+sem_match    OK      -        428.02ms  Sou estudante, vocês têm algum preço especial
+sem_match    OK      -        465.11ms  Sou criador de conteúdo e queria divulgar a l
+sem_match    OK      -        422.87ms  Como deixo uma avaliação com estrelas do prod
+sem_match    OK      -        407.57ms  Tem como guardar produtos numa lista de desej
+sem_match    OK      -        414.67ms  Eu fabrico artesanato e gostaria de vender me
+sem_match    OK      -        425.10ms  Os eletrônicos têm garantia estendida? Quanto
+sem_match    OK      -        378.38ms  Onde eu vejo a tabela de medidas dos tênis pa
+
+Categoria       Acurácia     Casos   Item errado
+------------------------------------------------
+parafrase         30.0%      6/20    6/20
+sem_match        100.0%      10/10   0/10
+------------------------------------------------
+TOTAL             53.3%      16/30   6/30
+Latência média: 450.68ms
+
+Meta do conjunto inédito (PRD §6 F01): pelo menos 16/20 paráfrases certas, no máximo 1/20 com item
+errado e 0/10 perguntas fora da base com resposta.
+Resultado: 6/20 paráfrases certas, 6/20 com item errado, 0/10 fora da base com resposta. META NÃO ATINGIDA.
+Gabarito (CLI-EVAL-01): 21/21, meta mantida.
+Nenhum limiar, seed ou parâmetro foi ajustado com base nesta rodada, e o conjunto não foi alterado depois
+dela. Qualquer ajuste exige uma nova rodada com um conjunto inédito novo, versionado antes de ser medido
+(PRD §6 F01; spec da F01, Assumption 13).
+
+------------------------------------------------------------------
+Diagnóstico das 14 falhas, com o vetor desta versão (P+R: pergunta seguida da resposta) e, como
+contraprova, com o vetor da versão anterior (P: só a pergunta), no mesmo conjunto. Mesmos vetores da
+OpenAI, cosseno calculado em memória; a coluna P+R repete os 30 resultados da rodada (0 divergências).
+Script de diagnóstico fora do repositório, rodado logo depois. Só leitura: nada foi ajustado.
+------------------------------------------------------------------
+[0] Esqueci a senha do meu login e agora não consigo entrar no app, como faço pra voltar a ter acesso?
+     esperado: Como recupero minha senha? (Conta)
+     P+R: OK             esperado em 1º com 0.6870
+          0.6870  Como recupero minha senha? (Conta) <- esperado
+          0.6104  Perdi o acesso ao meu e-mail cadastrado, como faço? (Suporte Técnico)
+          0.6021  Meu login foi bloqueado, o que houve? (Conta)
+     P  : ERRADO         esperado em 2º com 0.6606
+          0.6849  Perdi o acesso ao meu e-mail cadastrado, como faço? (Suporte Técnico)
+          0.6606  Como recupero minha senha? (Conta) <- esperado
+          0.6145  Meu login foi bloqueado, o que houve? (Conta)
+
+[1] Quero deixar minha conta mais protegida, pedindo um segundo código além da senha quando eu entrar. Onde configuro isso?
+     esperado: Como ativo a verificação em duas etapas? (Conta)
+     P+R: ERRADO         esperado em 2º com 0.6146
+          0.6236  Como altero minha senha atual? (Conta)
+          0.6146  Como ativo a verificação em duas etapas? (Conta) <- esperado
+          0.5561  Meu login foi bloqueado, o que houve? (Conta)
+     P  : ERRADO         esperado em 3º com 0.5529
+          0.5703  Como altero minha senha atual? (Conta)
+          0.5589  Como recupero minha senha? (Conta)
+          0.5529  Como ativo a verificação em duas etapas? (Conta) <- esperado
+
+[3] O fogão que eu quero custa uns dois mil reais e não tenho como pagar tudo de uma vez. Dá pra pagar em prestações mensais?
+     esperado: Posso parcelar minha compra? (Pagamentos)
+     P+R: não encontrei  esperado em 1º com 0.4322
+          0.4322  Posso parcelar minha compra? (Pagamentos) <- esperado
+          0.4201  É possível pagar com mais de um cartão? (Pagamentos)
+          0.3555  Posso cancelar o Premium a qualquer momento? (Conta Premium)
+     P  : não encontrei  esperado em 1º com 0.4579
+          0.4579  Posso parcelar minha compra? (Pagamentos) <- esperado
+          0.4258  A fatura não chegou, o que faço? (Pagamentos)
+          0.4129  É possível pagar com mais de um cartão? (Pagamentos)
+
+[4] Preciso da NF desse pedido para a contabilidade da minha empresa, vocês mandam?
+     esperado: Posso emitir nota fiscal da compra? (Pagamentos)
+     P+R: não encontrei  esperado em 1º com 0.4832
+          0.4832  Posso emitir nota fiscal da compra? (Pagamentos) <- esperado
+          0.4377  Como faço para baixar uma cópia dos meus dados? (Segurança e Privacidade)
+          0.4315  Como cancelo minha conta? (Conta)
+     P  : não encontrei  esperado em 2º com 0.4855
+          0.4946  Como rastreio meu pedido? (Entrega)
+          0.4855  Posso emitir nota fiscal da compra? (Pagamentos) <- esperado
+          0.4617  A fatura não chegou, o que faço? (Pagamentos)
+
+[6] Tentei abrir a página agora e ela nem carrega, é um problema geral aí do lado de vocês?
+     esperado: O site está fora do ar? (Suporte Técnico)
+     P+R: não encontrei  esperado em 1º com 0.5372
+          0.5372  O site está fora do ar? (Suporte Técnico) <- esperado
+          0.4355  O aplicativo não abre, o que faço? (Suporte Técnico)
+          0.4246  Meu login foi bloqueado, o que houve? (Conta)
+     P  : não encontrei  esperado em 1º com 0.5402
+          0.5402  O site está fora do ar? (Suporte Técnico) <- esperado
+          0.4930  O aplicativo não abre, o que faço? (Suporte Técnico)
+          0.4546  Meu login foi bloqueado, o que houve? (Conta)
+
+[7] Até que horas vocês respondem por aqui? Preciso resolver uma coisa ainda hoje à noite.
+     esperado: Qual o horário de atendimento? (Suporte Técnico)
+     P+R: não encontrei  esperado em 1º com 0.4333
+          0.4333  Qual o horário de atendimento? (Suporte Técnico) <- esperado
+          0.3901  Como acompanho o status do meu chamado? (Suporte Técnico)
+          0.3735  Recebi um produto errado, o que faço? (Entrega)
+     P  : não encontrei  esperado em 1º com 0.4581
+          0.4581  Qual o horário de atendimento? (Suporte Técnico) <- esperado
+          0.4250  O que faço se o pedido não chegou no prazo? (Entrega)
+          0.3869  Como rastreio meu pedido? (Entrega)
+
+[8] Abri uma solicitação na semana passada e não sei se alguém já olhou. Onde vejo o andamento dela?
+     esperado: Como acompanho o status do meu chamado? (Suporte Técnico)
+     P+R: ERRADO         esperado em 2º com 0.5510
+          0.5847  Como rastreio meu pedido? (Entrega)
+          0.5510  Como acompanho o status do meu chamado? (Suporte Técnico) <- esperado
+          0.4772  O que faço se o pedido não chegou no prazo? (Entrega)
+     P  : ERRADO         esperado em 3º com 0.4974
+          0.5947  Como rastreio meu pedido? (Entrega)
+          0.5320  O que faço se o pedido não chegou no prazo? (Entrega)
+          0.4974  Como acompanho o status do meu chamado? (Suporte Técnico) <- esperado
+
+[10] Moro numa cidade pequena no interior do Amazonas, será que vocês chegam até aqui?
+     esperado: Vocês entregam em todo o Brasil? (Entrega)
+     P+R: não encontrei  esperado em 1º com 0.3532
+          0.3532  Vocês entregam em todo o Brasil? (Entrega) <- esperado
+          0.3157  Como rastreio meu pedido? (Entrega)
+          0.3133  Posso alterar o endereço de entrega após a compra? (Entrega)
+     P  : não encontrei  esperado em 1º com 0.3559
+          0.3559  Vocês entregam em todo o Brasil? (Entrega) <- esperado
+          0.3367  A fatura não chegou, o que faço? (Pagamentos)
+          0.3278  O que faço se o pedido não chegou no prazo? (Entrega)
+
+[11] Ninguém fica em casa durante o dia pra receber encomenda. Dá pra eu passar num ponto de vocês depois do trabalho e levar o pacote na mão?
+     esperado: É possível retirar o pedido em loja física? (Entrega)
+     P+R: ERRADO         esperado em 3º com 0.5098
+          0.5829  Posso alterar o endereço de entrega após a compra? (Entrega)
+          0.5276  Vocês entregam em todo o Brasil? (Entrega)
+          0.5098  É possível retirar o pedido em loja física? (Entrega) <- esperado
+     P  : ERRADO         esperado em 5º com 0.5022
+          0.5633  Posso alterar o endereço de entrega após a compra? (Entrega)
+          0.5376  Vocês entregam em todo o Brasil? (Entrega)
+          0.5238  O que faço se o pedido não chegou no prazo? (Entrega)
+
+[12] Abri a caixa e veio uma camiseta de outra cor e tamanho diferente do que eu escolhi. O que eu faço agora?
+     esperado: Recebi um produto errado, o que faço? (Entrega)
+     P+R: não encontrei  esperado em 1º com 0.5389
+          0.5389  Recebi um produto errado, o que faço? (Entrega) <- esperado
+          0.4506  Posso alterar o endereço de entrega após a compra? (Entrega)
+          0.4309  Como altero o cartão cadastrado? (Pagamentos)
+     P  : OK             esperado em 1º com 0.5715
+          0.5715  Recebi um produto errado, o que faço? (Entrega) <- esperado
+          0.4754  A fatura não chegou, o que faço? (Pagamentos)
+          0.4662  Posso alterar o endereço de entrega após a compra? (Entrega)
+
+[13] Encomendei um liquidificador e, quando abri o pacote aqui em casa, tinha uma cafeteira dentro. Como eu resolvo isso?
+     esperado: Quais os valores do plano Premium? (Conta Premium)
+     P+R: não encontrei  esperado em 47º com 0.2462
+          0.5392  Recebi um produto errado, o que faço? (Entrega)
+          0.4485  A fatura não chegou, o que faço? (Pagamentos)
+          0.4480  O que faço se o pedido não chegou no prazo? (Entrega)
+     P  : ERRADO         esperado em 50º com 0.1792
+          0.5865  Recebi um produto errado, o que faço? (Entrega)
+          0.4861  A fatura não chegou, o que faço? (Pagamentos)
+          0.4811  O que faço se o pedido não chegou no prazo? (Entrega)
+
+[14] Meu irmão quer que eu assine o Premium junto com ele, mas só topo se a mensalidade for menos de cem reais. Qual é o preço?
+     esperado: O plano Premium tem período de teste gratuito? (Conta Premium)
+     P+R: não encontrei  esperado em 2º com 0.5245
+          0.5333  Como faço upgrade para o plano Premium? (Conta Premium)
+          0.5245  O plano Premium tem período de teste gratuito? (Conta Premium) <- esperado
+          0.4700  O que está incluso no plano Premium? (Conta Premium)
+     P  : não encontrei  esperado em 1º com 0.5418
+          0.5418  O plano Premium tem período de teste gratuito? (Conta Premium) <- esperado
+          0.5411  Como faço upgrade para o plano Premium? (Conta Premium)
+          0.5138  Posso cancelar o Premium a qualquer momento? (Conta Premium)
+
+[16] Li que uma loja foi invadida e vazou o número dos cartões dos clientes. Aqui isso poderia acontecer, ou vocês nem chegam a ter o número do meu cartão?
+     esperado: Meus dados são compartilhados com terceiros? (Segurança e Privacidade)
+     P+R: ERRADO         esperado em 12º com 0.3965
+          0.5982  Vocês armazenam os dados do meu cartão de crédito? (Segurança e Privacidade)
+          0.5208  O que fazer se meu cartão foi recusado? (Pagamentos)
+          0.4795  É possível pagar com mais de um cartão? (Pagamentos)
+     P  : ERRADO         esperado em 7º com 0.4302
+          0.6278  Vocês armazenam os dados do meu cartão de crédito? (Segurança e Privacidade)
+          0.5384  O que fazer se meu cartão foi recusado? (Pagamentos)
+          0.5317  É possível pagar com mais de um cartão? (Pagamentos)
+
+[18] Apareceu na minha caixa de entrada um aviso de que meu pedido foi cancelado, com um botão pedindo meus dados do banco. O endereço do remetente parece esquisito. Devo mandar isso pra alguém aí?
+     esperado: Como faço para baixar uma cópia dos meus dados? (Segurança e Privacidade)
+     P+R: ERRADO         esperado em 13º com 0.4503
+          0.6208  Recebi um e-mail suspeito em nome da empresa, o que faço? (Segurança e Privacidade)
+          0.5096  Perdi o acesso ao meu e-mail cadastrado, como faço? (Suporte Técnico)
+          0.5090  A fatura não chegou, o que faço? (Pagamentos)
+     P  : ERRADO         esperado em 14º com 0.4490
+          0.6371  Recebi um e-mail suspeito em nome da empresa, o que faço? (Segurança e Privacidade)
+          0.5156  Como denuncio uma atividade suspeita na minha conta? (Segurança e Privacidade)
+          0.4918  Meu login foi bloqueado, o que houve? (Conta)
+
+[19] Chegou uma mensagem dizendo ser da loja, pedindo que eu clique num link e digite minha senha. Isso é de vocês?
+     esperado: Recebi um e-mail suspeito em nome da empresa, o que faço? (Segurança e Privacidade)
+     P+R: ERRADO         esperado em 2º com 0.5552
+          0.5800  Como recupero minha senha? (Conta)
+          0.5552  Recebi um e-mail suspeito em nome da empresa, o que faço? (Segurança e Privacidade) <- esperado
+          0.5303  Meu login foi bloqueado, o que houve? (Conta)
+     P  : não encontrei  esperado em 2º com 0.5295
+          0.5370  Meu login foi bloqueado, o que houve? (Conta)
+          0.5295  Recebi um e-mail suspeito em nome da empresa, o que faço? (Segurança e Privacidade) <- esperado
+          0.5244  Como recupero minha senha? (Conta)
+
+[21] sem_match  P+R: não encontrei (max 0.4753)  P: ERRADO (respondeu) (max 0.5720)
+
+Resumo (30 casos, limiar 0,55):
+  P+R  parafrase/ERRADO: 6, parafrase/OK: 6, parafrase/não encontrei: 8, sem_match/não encontrei: 10
+  P    parafrase/ERRADO: 7, parafrase/OK: 6, parafrase/não encontrei: 7, sem_match/ERRADO (respondeu): 1, sem_match/não encontrei: 9
+Divergências entre a coluna P+R e a rodada: 0
+
+Leitura, sem ajuste:
+- O vetor de pergunta e resposta não explica o resultado: no mesmo conjunto, o vetor só da pergunta teria
+  6/20 paráfrases certas, 7/20 com item errado e 1/10 fora da base com resposta ([21], score 0,5720).
+  Este conjunto é mais difícil que o da primeira rodada: as paráfrases são longas e descrevem uma situação
+  em vez de perguntar direto, e os scores caem para todos os itens.
+- Sem resposta (8): em 6, o item esperado ficou em 1º, abaixo do limiar 0,55: [3] 0,4322, [4] 0,4832,
+  [6] 0,5372, [7] 0,4333, [10] 0,3532, [12] 0,5389. Nas outras 2, [13] e [14], o esperado do conjunto não
+  responde a pergunta (ver erro de rótulo).
+- Item errado (6): em 4, o esperado ficou em 2º ou 3º. Diferença para o item devolvido: [1] 2º, 0,0090;
+  [8] 2º, 0,0337; [11] 3º, 0,0731; [19] 2º, 0,0248. Nas outras 2, [16] e [18], o item devolvido é o que
+  responde a pergunta, e o esperado do conjunto não responde.
+- Erro de rótulo no conjunto (4 casos): o faq_pergunta_esperada não responde a pergunta.
+  [13] descreve um produto trocado na entrega e espera "Quais os valores do plano Premium?".
+  [14] pergunta o preço do Premium e espera "O plano Premium tem período de teste gratuito?".
+  [16] pergunta se a loja guarda o número do cartão e espera "Meus dados são compartilhados com terceiros?".
+  [18] descreve um e-mail de phishing e espera "Como faço para baixar uma cópia dos meus dados?".
+  Os testes do conjunto (REPO-HOLDOUT-01 e 02) conferem formato, categoria e originalidade, não se o
+  esperado responde a pergunta. Lendo os quatro com o item que responde a pergunta ([13] "Recebi um produto
+  errado, o que faço?", [14] "Quais os valores do plano Premium?", [16] "Vocês armazenam os dados do meu
+  cartão de crédito?", [18] "Recebi um e-mail suspeito em nome da empresa, o que faço?"), o resultado seria
+  8/20 certas e 4/20 com item errado: a meta continuaria não atingida.
+- No gabarito, a meta de 21/21 se manteve, com margens menores: as perguntas idênticas às do seed passaram
+  de 1,00 para 0,70 a 0,86, e o menor score aceito foi 0,57 (paráfrase) e 0,58 ("cenha"), contra o limiar 0,55.
