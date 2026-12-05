@@ -8,12 +8,12 @@
       "priority": 1,
       "wave": 1,
       "dependencies": [],
-      "status": "fail",
+      "status": "implemented",
       "cycles": 2,
-      "failure_reason": "CLI-EVAL-02 FAIL on the second-round holdout (2026-12-05): 6/20 paraphrases correct and 6/20 wrong item (target: at least 16/20 and at most 1/20); 0/10 out-of-base answered. CLI-EVAL-01 PASS 21/21. Question-only vectors on the same set: 6/20 and 7/20. 4 holdout cases carry an expected item that does not answer the question; read with the right item: 8/20 and 4/20, still below target. Record and diagnosis in docs/similarity_eval_output.txt; next step is the owner's decision",
-      "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-05T03-05-18Z.md",
+      "failure_reason": null,
+      "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-05T22-58-27Z.md",
       "started_at": "2026-12-04T20:58:35Z",
-      "updated_at": "2026-12-05T03:59:16Z",
+      "updated_at": "2026-12-05T23:23:11Z",
       "completed_at": null
     },
     "F02": {
