@@ -641,3 +641,134 @@ Leitura, sem ajuste:
   8/20 certas e 4/20 com item errado: a meta continuaria não atingida.
 - No gabarito, a meta de 21/21 se manteve, com margens menores: as perguntas idênticas às do seed passaram
   de 1,00 para 0,70 a 0,86, e o menor score aceito foi 0,57 (paráfrase) e 0,58 ("cenha"), contra o limiar 0,55.
+
+==================================================================
+F01 — EXPERIMENTO DE CALIBRAÇÃO: PARÁFRASES POR ITEM E CONFIRMAÇÃO (2026-12-05, UTC)
+==================================================================
+Experimento exploratório que embasa a mudança do PRD §6 F01 (paráfrases por item e confirmação na faixa
+intermediária). Não mede as metas: usa um conjunto de calibração, não um conjunto inédito, e escolheu nele
+os limiares 0,55 e 0,70. Os conjuntos inéditos das rodadas 1 e 2 estão gastos e não foram lidos.
+
+- Conjunto de calibração: 48 paráfrases longas (8 por categoria) e 16 perguntas fora da base, escrito por um
+  agente que leu só o seed; rótulos revisados um a um. Será versionado como
+  backend/scripts/similarity_calibration_dataset.json.
+- Paráfrases dos itens: 5 por item (2 curtas e 3 narrativas), escritas por outro agente, que leu só o seed e
+  não viu o conjunto de calibração; não foram alteradas depois da medição. Vão para o seed.
+- A: vetor do item de pergunta e resposta (busca atual). B: score do item = maior cosseno entre o vetor A e os
+  das 5 paráfrases. Cosseno em memória, com os vetores da OpenAI (text-embedding-3-small).
+- Confirmação: gpt-4.1-mini, temperatura 0, pergunta "A resposta do item responde ao que o cliente quer saber?
+  Responda SIM ou NAO." sobre o 1º colocado de B.
+- Rodado pelo agente a pedido do dono do projeto, com a chave da demo; scripts fora do repositório.
+- Formato das tabelas: certo/errado/sem resposta | fora da base com resposta.
+
+------------------------------------------------------------------
+Parte 1 — busca atual (A) contra a busca com paráfrases (B)
+------------------------------------------------------------------
+vetores: 50 itens, 250 paráfrases
+
+=== dev: 48 com item esperado, 16 fora da base ===
+  A: item certo em 1º lugar (sem limiar): 39/48
+  B: item certo em 1º lugar (sem limiar): 47/48
+  limiar  A certo/errado/sem resp | fora resp.   B certo/errado/sem resp | fora resp.
+  0.45    39/9/0 | 10/16                         47/1/0 | 16/16
+  0.50    38/9/1 | 7/16                          47/1/0 | 12/16
+  0.55    33/5/10 | 5/16                         47/1/0 | 11/16
+  0.60    27/2/19 | 3/16                         46/1/1 | 8/16
+  0.65    10/0/38 | 2/16                         45/1/2 | 4/16
+  0.70    3/0/45 | 0/16                          36/1/11 | 0/16
+
+=== gabarito: 20 com item esperado, 1 fora da base ===
+  A: item certo em 1º lugar (sem limiar): 20/20
+  B: item certo em 1º lugar (sem limiar): 20/20
+  limiar  A certo/errado/sem resp | fora resp.   B certo/errado/sem resp | fora resp.
+  0.45    20/0/0 | 0/1                           20/0/0 | 0/1
+  0.50    20/0/0 | 0/1                           20/0/0 | 0/1
+  0.55    20/0/0 | 0/1                           20/0/0 | 0/1
+  0.60    18/0/2 | 0/1                           19/0/1 | 0/1
+  0.65    16/0/4 | 0/1                           18/0/2 | 0/1
+  0.70    14/0/6 | 0/1                           16/0/4 | 0/1
+
+=== 04/12: 7 com item esperado, 2 fora da base ===
+  A: item certo em 1º lugar (sem limiar): 7/7
+  B: item certo em 1º lugar (sem limiar): 7/7
+  limiar  A certo/errado/sem resp | fora resp.   B certo/errado/sem resp | fora resp.
+  0.45    7/0/0 | 0/2                            7/0/0 | 1/2
+  0.50    7/0/0 | 0/2                            7/0/0 | 1/2
+  0.55    7/0/0 | 0/2                            7/0/0 | 1/2
+  0.60    5/0/2 | 0/2                            6/0/1 | 0/2
+  0.65    4/0/3 | 0/2                            6/0/1 | 0/2
+  0.70    3/0/4 | 0/2                            5/0/2 | 0/2
+
+Dev, B — score do 1º colocado:
+  item certo:     n=47 min 0.552 mediana 0.758 máx 0.909
+  item errado:    n=1 min 0.702 mediana 0.702 máx 0.702
+  fora da base:   n=16 min 0.463 mediana 0.598 máx 0.696
+
+Dev, B — casos que falham no limiar atual (0.55):
+  [29] ERRADO: 1º 0.702 Qual o prazo de entrega? | esperado em 2º com 0.624 Como funciona a entrega expressa?
+       Preciso de um presente pro aniversário do meu sobrinho no sábado. Existe alguma opção pra chegar bem mais rápido? E quanto isso muda no frete?
+  [48] fora da base respondida 0.666 -> Posso parcelar minha compra? | Se eu parcelar uma compra em 10 vezes no cartão, quanto vai ser de juros no total? Quero fazer a conta antes de fechar o pedido do guarda-roupa.
+  [49] fora da base respondida 0.696 -> É possível retirar o pedido em loja física? | Vocês entregam aos sábados? Só vou estar em casa no fim de semana e queria receber meu pedido nesse dia.
+  [50] fora da base respondida 0.660 -> O que está incluso no plano Premium? | O plano Premium dá desconto nos produtos de eletrônicos? Estou de olho numa TV e queria saber se compensa assinar antes de comprar.
+  [51] fora da base respondida 0.665 -> Qual o prazo de entrega? | Depois que o reembolso da minha compra for aprovado, em quantos dias o dinheiro volta pra minha conta bancária?
+  [52] fora da base respondida 0.569 -> Vocês armazenam os dados do meu cartão de crédito? | Acumulei um bom saldo de cashback nas últimas compras. Se eu cancelar minha conta, esse saldo some ou fica guardado pra mim?
+  [53] fora da base respondida 0.617 -> Como ativo a verificação em duas etapas? | Prefiro não instalar nenhum aplicativo extra no meu celular. Dá pra receber o código da verificação em duas etapas por SMS?
+  [54] fora da base respondida 0.635 -> Como acompanho o status do meu chamado? | Mandei um e-mail pro suporte ontem de manhã. Qual é o tempo médio que vocês levam pra responder?
+  [55] fora da base respondida 0.602 -> O que está incluso no plano Premium? | Qual o valor mínimo de compra pra ter frete grátis sem ser assinante de nenhum plano? Estou montando um carrinho de uns 200 reais.
+  [58] fora da base respondida 0.593 -> Como eu cadastro uma conta nova? | Tem algum cupom de desconto pra primeira compra? Acabei de conhecer a loja e queria aproveitar alguma promoção de boas-vindas.
+  [60] fora da base respondida 0.605 -> Posso emitir nota fiscal da compra? | Preciso do CNPJ e da razão social da empresa pra cadastrar a loja no sistema financeiro do meu trabalho. Onde eu encontro?
+  [61] fora da base respondida 0.566 -> Vocês entregam em todo o Brasil? | Vocês vendem cartão-presente pra eu dar de aniversário pra minha prima escolher o que quiser?
+
+------------------------------------------------------------------
+Parte 2 — (a) margem entre o 1º e o 2º colocado e (b) confirmação por modelo de linguagem, sobre B
+------------------------------------------------------------------
+==========================================================================================
+(a) MARGEM entre o 1º e o 2º colocado, sobre a busca com paráfrases (B)
+==========================================================================================
+Margem no dev — item certo em 1º (n=47): min 0.018 mediana 0.149 máx 0.318
+Margem no dev — fora da base (n=16):        min 0.000 mediana 0.041 máx 0.139
+
+Combinações que atingem a meta no dev E mantêm gabarito 21/21 e 04/12 7/7 sem erro: 0 de 132
+
+Melhores no dev com 0 fora da base respondida e no máximo 2 erradas (certo/errado/sem resp | fora):
+  limiar 0.68 margem 0.08: dev 40/0/8 | 0/16 | gabarito 18/0/2 | 0/1 | 04/12 6/0/1 | 0/2
+  limiar 0.70 margem 0.00: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.01: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.02: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.03: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.04: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.05: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+  limiar 0.70 margem 0.06: dev 36/1/11 | 0/16 | gabarito 16/0/4 | 0/1 | 04/12 5/0/2 | 0/2
+
+==========================================================================================
+(b) VERIFICAÇÃO POR LLM (gpt-4.1-mini) do 1º colocado da busca com paráfrases (B)
+==========================================================================================
+Chamadas: 86; respostas fora de SIM/NAO: 0 []
+Latência por chamada: mediana 571 ms, p90 750 ms, máx 2663 ms
+Tokens: 14794 de entrada e 106 de saída no total; média 172 de entrada por chamada
+Veredicto do LLM no dev (SIM/NAO): item certo em 1º: 45/2; item errado em 1º: 0/1; fora da base: 0/16
+  [22] NAO indevido (0.758) -> Existe suporte por telefone? | Prefiro resolver tudo por ligação porque quem está comprando é minha avó e ela não mexe bem com computador. Qual o número do 0800 pra ela ligar?
+  [37] NAO indevido (0.861) -> Quais os valores do plano Premium? | Quanto custa por mês ficar no plano premium? Quero comparar com o que eu gasto de frete hoje.
+
+Faixas (abaixo de t_baixo: não encontrei; a partir de t_alto: responde sem LLM; no meio: responde só com SIM)
+  t_baixo t_alto  dev certo/errado/sem | fora   gabarito          04/12           % com LLM (dev)
+  0.45    0.65    47/1/0 | 4/16                 20/0/0 | 0/1      7/0/0 | 0/2     22%
+  0.45    0.70    47/1/0 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     42% <- meta no dev e resto mantido
+  0.45    0.75    47/0/1 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     59% <- meta no dev e resto mantido
+  0.45    —       45/0/3 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     100% <- meta no dev e resto mantido
+  0.50    0.65    47/1/0 | 4/16                 20/0/0 | 0/1      7/0/0 | 0/2     16%
+  0.50    0.70    47/1/0 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     36% <- meta no dev e resto mantido
+  0.50    0.75    47/0/1 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     53% <- meta no dev e resto mantido
+  0.50    —       45/0/3 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     94% <- meta no dev e resto mantido
+  0.55    0.65    47/1/0 | 4/16                 20/0/0 | 0/1      7/0/0 | 0/2     14%
+  0.55    0.70    47/1/0 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     34% <- meta no dev e resto mantido
+  0.55    0.75    47/0/1 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     52% <- meta no dev e resto mantido
+  0.55    —       45/0/3 | 0/16                 20/0/0 | 0/1      7/0/0 | 0/2     92% <- meta no dev e resto mantido
+
+Leitura:
+- As paráfrases resolvem a posição do item certo (47 de 48 em 1º, contra 39 de 48), mas também sobem o score das
+  perguntas fora da base do mesmo assunto; nenhum limiar único separa acertos e perguntas fora da base.
+- A margem entre o 1º e o 2º colocado não basta: a melhor combinação no conjunto de calibração (limiar 0,68,
+  margem 0,08) derruba o gabarito para 18 de 20.
+- A confirmação na faixa de 0,55 a 0,70 dá 47/1/0 | 0/16 no conjunto de calibração, mantendo o gabarito em 21 de 21
+  e os 9 casos de 04/12 corretos. É a escolha registrada no PRD; só a terceira rodada inédita mede as metas.
