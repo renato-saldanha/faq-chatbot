@@ -11,7 +11,7 @@ from openai import APIError, AuthenticationError, RateLimitError
 from sqlalchemy import inspect
 from sqlalchemy.orm import make_transient_to_detached
 
-from app.models import Categoria, FaqItem
+from app.models import Categoria, FaqItem, FaqParafrase
 from app.services import similarity_service
 from app.services.embedding_generator import BATCH_SIZE, EmbeddingBatch, EmbeddingBatchGenerator
 from app.services.similarity_service import (
@@ -57,6 +57,7 @@ def _make_faq_repository(items: list, nearest: tuple | None = None) -> AsyncMock
     repository = AsyncMock()
     repository.list_all.return_value = items
     repository.find_nearest_by_embedding.return_value = nearest
+    repository.list_parafrases_without_embedding.return_value = []
     return repository
 
 
@@ -96,6 +97,16 @@ def _embedding_service(generator: FakeGenerator) -> EmbeddingSimilarityService:
 
 def _make_real_item(id_: int, pergunta: str, resposta: str = "Resposta.") -> FaqItem:
     return FaqItem(id=id_, categoria_id=1, pergunta=pergunta, resposta=resposta, ativo=True, embedding=None)
+
+
+def _parafrase(id_: int, faq_item_id: int, texto: str) -> FaqParafrase:
+    return FaqParafrase(id=id_, faq_item_id=faq_item_id, texto=texto, embedding=None)
+
+
+def _repositorio_com_parafrases(parafrases: list[FaqParafrase]) -> AsyncMock:
+    repositorio = AsyncMock()
+    repositorio.list_parafrases_without_embedding.return_value = parafrases
+    return repositorio
 
 
 PRAZO = "Qual o prazo de entrega?"
@@ -255,6 +266,93 @@ class TestEmbeddingSimilarityServiceEnsureEmbeddings:
         faq_repository.save_embedding_batch.assert_awaited_once()
         pares = faq_repository.save_embedding_batch.await_args.args[0]
         assert [p[0] for p in pares] == list(range(1, 51))
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_com_parafrases_300_textos_tres_lotes(self) -> None:
+        # 50 itens e 250 paráfrases sem vetor: 300 textos em lotes de 100 (PRD §6 F01).
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
+        parafrases = [_parafrase(p, (p - 1) // 5 + 1, f"Paráfrase {p}!") for p in range(1, 251)]
+        faq_repository = _repositorio_com_parafrases(parafrases)
+
+        await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert [len(textos) for textos in generator.chamadas_iter] == [300]
+        esperado = [f"pergunta numero {i} resposta" for i in range(1, 51)] + [f"parafrase {p}" for p in range(1, 251)]
+        assert generator.chamadas_iter[0] == esperado
+        faq_repository.list_parafrases_without_embedding.assert_awaited_once_with(list(range(1, 51)))
+        faq_repository.save_embedding_batch.assert_awaited_once()
+        assert [p[0] for p in faq_repository.save_embedding_batch.await_args.args[0]] == list(range(1, 51))
+        lotes_de_parafrase = [
+            [par[0] for par in chamada.args[0]]
+            for chamada in faq_repository.save_parafrase_embedding_batch.await_args_list
+        ]
+        assert lotes_de_parafrase == [list(range(1, 51)), list(range(51, 151)), list(range(151, 251))]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_sem_parafrases_por_padrao(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        faq_repository = _repositorio_com_parafrases([_parafrase(1, 1, "Paráfrase pendente")])
+
+        await service.ensure_embeddings([_make_real_item(1, "Primeira?")], faq_repository)
+
+        faq_repository.list_parafrases_without_embedding.assert_not_awaited()
+        faq_repository.save_parafrase_embedding_batch.assert_not_awaited()
+        assert generator.chamadas_iter == [["primeira resposta"]]
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_com_parafrases_grava_lote_antes_da_falha(self) -> None:
+        generator = _make_generator([1.0, 0.0], falhar_no_lote=2)
+        service = _embedding_service(generator)
+        itens = [_make_real_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
+        parafrases = [_parafrase(p, 1, f"Paráfrase {p}") for p in range(1, 101)]
+        faq_repository = _repositorio_com_parafrases(parafrases)
+
+        with pytest.raises(APIError):
+            await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert [p[0] for p in faq_repository.save_embedding_batch.await_args.args[0]] == list(range(1, 51))
+        faq_repository.save_parafrase_embedding_batch.assert_awaited_once()
+        assert [p[0] for p in faq_repository.save_parafrase_embedding_batch.await_args.args[0]] == list(range(1, 51))
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_envia_parafrase_normalizada(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        item = _make_real_item(1, "Primeira?")
+        item.embedding = [0.5, 0.5]
+        faq_repository = _repositorio_com_parafrases([_parafrase(9, 1, "  Quanto tempo LEVA pra entregar?!  ")])
+
+        await service.ensure_embeddings([item], faq_repository, incluir_parafrases=True)
+
+        assert generator.chamadas_iter == [["quanto tempo leva pra entregar"]]
+        faq_repository.save_embedding_batch.assert_not_awaited()
+        faq_repository.save_parafrase_embedding_batch.assert_awaited_once_with([(9, [1.0, 0.0])])
+
+    @pytest.mark.asyncio
+    async def test_ensure_embeddings_pendentes_com_parafrases_ordenados_por_id(self) -> None:
+        generator = _make_generator([1.0, 0.0])
+        service = _embedding_service(generator)
+        itens = [_make_real_item(2, "Segunda?"), _make_real_item(1, "Primeira?")]
+        faq_repository = _repositorio_com_parafrases([_parafrase(8, 1, "Oito"), _parafrase(3, 2, "Tres")])
+
+        await service.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+
+        assert generator.chamadas_iter == [["primeira resposta", "segunda resposta", "tres", "oito"]]
+
+    @pytest.mark.asyncio
+    async def test_busca_embedding_gera_as_parafrases_e_a_hibrida_nao(self) -> None:
+        item = _make_faq_item(1, "Primeira?", "Resposta.", "Conta")
+        repositorio_embedding = _make_faq_repository([item], nearest=(item, 0.1))
+        await _embedding_service(_make_generator([1.0, 0.0])).find_best_match("Primeira", repositorio_embedding)
+        repositorio_embedding.list_parafrases_without_embedding.assert_awaited_once_with([1])
+
+        repositorio_hibrido = _make_faq_repository([item])
+        hibrido = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
+        await hibrido.find_best_match("Primeira", repositorio_hibrido)
+        repositorio_hibrido.list_parafrases_without_embedding.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_ensure_embeddings_grava_lote_antes_da_falha(self) -> None:

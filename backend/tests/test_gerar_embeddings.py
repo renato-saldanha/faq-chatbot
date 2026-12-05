@@ -17,16 +17,42 @@ class _SessaoFalsa:
         return None
 
 
-def _item(id_: int, pergunta: str, com_vetor: bool = False, resposta: str = "Resposta.") -> SimpleNamespace:
-    return SimpleNamespace(id=id_, pergunta=pergunta, resposta=resposta, embedding=[0.1] if com_vetor else None)
+def _item(
+    id_: int, pergunta: str, com_vetor: bool = False, resposta: str = "Resposta.", ativo: bool = True
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=id_, pergunta=pergunta, resposta=resposta, ativo=ativo, embedding=[0.1] if com_vetor else None
+    )
+
+
+def _parafrase(id_: int, faq_item_id: int, texto: str, com_vetor: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(id=id_, faq_item_id=faq_item_id, texto=texto, embedding=[0.1] if com_vetor else None)
+
+
+def _seed_com_parafrases(com_vetor: bool = False) -> tuple[list[SimpleNamespace], list[SimpleNamespace]]:
+    itens = [_item(i, f"Pergunta número {i}?", com_vetor=com_vetor) for i in range(1, 51)]
+    parafrases = [_parafrase(p, (p - 1) // 5 + 1, f"Paráfrase {p}?", com_vetor=com_vetor) for p in range(1, 251)]
+    return itens, parafrases
 
 
 def _preparar(
-    monkeypatch: pytest.MonkeyPatch, itens: list[SimpleNamespace], stub: Any = None, chave: str = "sk-test-stub"
+    monkeypatch: pytest.MonkeyPatch,
+    itens: list[SimpleNamespace],
+    stub: Any = None,
+    chave: str = "sk-test-stub",
+    parafrases: list[SimpleNamespace] | None = None,
 ) -> tuple[MagicMock, AsyncMock]:
     monkeypatch.setattr(gerar_embeddings, "get_settings", lambda: SimpleNamespace(openai_api_key=chave))
+    todas = parafrases or []
     repositorio = AsyncMock()
-    repositorio.list_all.return_value = itens
+    # Responde como o banco: só itens ativos e só as paráfrases dos itens pedidos.
+    repositorio.list_all.side_effect = lambda only_active=True: [i for i in itens if i.ativo or not only_active]
+    repositorio.list_parafrases_without_embedding.side_effect = lambda ids: [
+        p for p in todas if p.faq_item_id in ids and p.embedding is None
+    ]
+    repositorio.count_parafrases_with_embedding.side_effect = lambda ids: sum(
+        1 for p in todas if p.faq_item_id in ids and p.embedding is not None
+    )
     fabrica_repositorio = MagicMock(return_value=repositorio)
     monkeypatch.setattr(gerar_embeddings, "FaqRepository", fabrica_repositorio)
     monkeypatch.setattr(gerar_embeddings, "async_session_maker", lambda: _SessaoFalsa())
@@ -43,19 +69,21 @@ async def test_primeira_execucao_gera_todos(
     stub_factory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stub = stub_factory()
-    itens = [_item(i, f"Pergunta número {i}?") for i in range(1, 51)]
-    _, repositorio = _preparar(monkeypatch, itens, stub)
+    itens, parafrases = _seed_com_parafrases()
+    _, repositorio = _preparar(monkeypatch, itens, stub, parafrases=parafrases)
 
     codigo = await gerar_embeddings.run()
 
     captura = capsys.readouterr()
     assert codigo == 0
-    assert "50 embeddings gerados, 0 já existiam" in captura.out.splitlines()
+    assert "300 embeddings gerados, 0 já existiam" in captura.out.splitlines()
     assert captura.err == ""
-    assert len(stub.requests()) == 1
-    assert stub.requests()[0]["input"] == [f"pergunta numero {i} resposta" for i in range(1, 51)]
+    assert [len(requisicao["input"]) for requisicao in stub.requests()] == [100, 100, 100]
+    textos = [texto for requisicao in stub.requests() for texto in requisicao["input"]]
+    assert textos == [f"pergunta numero {i} resposta" for i in range(1, 51)] + [f"parafrase {p}" for p in range(1, 251)]
     repositorio.save_embedding_batch.assert_awaited_once()
     assert len(repositorio.save_embedding_batch.await_args.args[0]) == 50
+    assert [len(c.args[0]) for c in repositorio.save_parafrase_embedding_batch.await_args_list] == [50, 100, 100]
 
 
 @pytest.mark.asyncio
@@ -63,15 +91,33 @@ async def test_segunda_execucao_nao_gera(
     stub_factory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stub = stub_factory()
-    itens = [_item(i, f"Pergunta número {i}?", com_vetor=True) for i in range(1, 51)]
-    _, repositorio = _preparar(monkeypatch, itens, stub)
+    itens, parafrases = _seed_com_parafrases(com_vetor=True)
+    _, repositorio = _preparar(monkeypatch, itens, stub, parafrases=parafrases)
 
     codigo = await gerar_embeddings.run()
 
     assert codigo == 0
-    assert "0 embeddings gerados, 50 já existiam" in capsys.readouterr().out.splitlines()
+    assert "0 embeddings gerados, 300 já existiam" in capsys.readouterr().out.splitlines()
     assert stub.requests() == []
     repositorio.save_embedding_batch.assert_not_awaited()
+    repositorio.save_parafrase_embedding_batch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_parafrases_de_itens_inativos_ficam_de_fora(
+    stub_factory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = stub_factory()
+    itens = [_item(1, "Ativo?"), _item(2, "Inativo?", ativo=False)]
+    parafrases = [_parafrase(p, 2, f"Do inativo {p}") for p in range(1, 6)]
+    parafrases += [_parafrase(6, 2, "Do inativo com vetor", com_vetor=True), _parafrase(7, 1, "Do ativo")]
+    _preparar(monkeypatch, itens, stub, parafrases=parafrases)
+
+    codigo = await gerar_embeddings.run()
+
+    assert codigo == 0
+    assert stub.requests()[0]["input"] == ["ativo resposta", "do ativo"]
+    assert "2 embeddings gerados, 0 já existiam" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.asyncio

@@ -2,14 +2,16 @@ import logging
 import re
 import unicodedata
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from openai import APIError
 from rapidfuzz import fuzz
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import get_settings
-from app.models import FaqItem
+from app.models import FaqItem, FaqParafrase
 from app.repositories.faq_repository import FaqRepository
 from app.services.embedding_generator import EmbeddingBatchGenerator
 
@@ -41,6 +43,43 @@ def texto_do_item(pergunta: str, resposta: str) -> str:
     ao gerador (`vector_for`). Mudar a pergunta ou a resposta invalida o vetor (`FaqRepository.update`).
     """
     return normalize_text(f"{pergunta} {resposta}")
+
+
+@dataclass(frozen=True)
+class VetorPendente:
+    """Um texto que ainda não tem vetor: o de um item (`texto_do_item`) ou o de uma paráfrase (`normalize_text`)."""
+
+    alvo: Literal["item", "parafrase"]
+    id: int
+    texto: str
+
+
+def vetores_pendentes(itens: Sequence[FaqItem], parafrases: Sequence[FaqParafrase]) -> list[VetorPendente]:
+    """Os itens sem vetor por `id`, depois as paráfrases sem vetor por `id`: a ordem em que entram nos lotes."""
+    pendentes = [
+        VetorPendente("item", item.id, texto_do_item(item.pergunta, item.resposta))
+        for item in sorted(itens, key=lambda item: item.id)
+        if item.embedding is None
+    ]
+    pendentes.extend(
+        VetorPendente("parafrase", parafrase.id, normalize_text(parafrase.texto))
+        for parafrase in sorted(parafrases, key=lambda parafrase: parafrase.id)
+        if parafrase.embedding is None
+    )
+    return pendentes
+
+
+async def gravar_lote(
+    faq_repository: FaqRepository, pendentes: Sequence[VetorPendente], vetores: Sequence[list[float]]
+) -> None:
+    """Grava os vetores de um lote, cada parte na sua tabela (um lote misto confirma duas transações)."""
+    pares = list(zip(pendentes, vetores, strict=True))
+    dos_itens = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "item"]
+    das_parafrases = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "parafrase"]
+    if dos_itens:
+        await faq_repository.save_embedding_batch(dos_itens)
+    if das_parafrases:
+        await faq_repository.save_parafrase_embedding_batch(das_parafrases)
 
 
 class SimilarityService(ABC):
@@ -107,25 +146,32 @@ class EmbeddingSimilarityService(SimilarityService):
         batch = await self._generator.generate([normalize_text(texto)])
         return batch.vetores[0]
 
-    async def ensure_embeddings(self, itens: list[FaqItem], faq_repository: FaqRepository) -> None:
+    async def ensure_embeddings(
+        self, itens: list[FaqItem], faq_repository: FaqRepository, *, incluir_parafrases: bool = False
+    ) -> None:
         """Gera, em lotes, o embedding dos itens que ainda não têm (cache lazy), gravando cada lote no banco.
 
-        Os pendentes vão ao gerador ordenados por `id`. Cada lote que volta é gravado e atribuído em memória antes
-        de o próximo ser pedido; se um lote falhar, os anteriores já estão no banco e a consulta seguinte retoma
-        só os restantes.
+        Com `incluir_parafrases`, as paráfrases sem vetor desses itens vão nos mesmos lotes, depois dos itens
+        (`vetores_pendentes`); só a busca embedding as usa, a híbrida compara só os itens. Cada lote que volta é
+        gravado (e o vetor dos itens atribuído em memória) antes de o próximo ser pedido; se um lote falhar, os
+        anteriores já estão no banco e a consulta seguinte retoma só os restantes.
         """
-        pendentes = sorted((item for item in itens if item.embedding is None), key=lambda item: item.id)
+        parafrases: list[FaqParafrase] = []
+        if incluir_parafrases:
+            parafrases = await faq_repository.list_parafrases_without_embedding([item.id for item in itens])
+        pendentes = vetores_pendentes(itens, parafrases)
         if not pendentes:
             return
-        ids = [item.id for item in pendentes]
-        textos = [texto_do_item(item.pergunta, item.resposta) for item in pendentes]
+        itens_por_id = {item.id: item for item in itens}
         posicao = 0
-        async for lote in self._generator.iter_batches(textos):
+        async for lote in self._generator.iter_batches([pendente.texto for pendente in pendentes]):
             fim = posicao + len(lote.vetores)
-            await faq_repository.save_embedding_batch(list(zip(ids[posicao:fim], lote.vetores, strict=True)))
-            for item, vetor in zip(pendentes[posicao:fim], lote.vetores, strict=True):
-                # Sem marcar o objeto como alterado: o vetor já está no banco.
-                set_committed_value(item, "embedding", vetor)
+            parte = pendentes[posicao:fim]
+            await gravar_lote(faq_repository, parte, lote.vetores)
+            for pendente, vetor in zip(parte, lote.vetores, strict=True):
+                if pendente.alvo == "item":
+                    # Sem marcar o objeto como alterado: o vetor já está no banco.
+                    set_committed_value(itens_por_id[pendente.id], "embedding", vetor)
             posicao = fim
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
@@ -137,7 +183,7 @@ class EmbeddingSimilarityService(SimilarityService):
         if not itens:
             return None
 
-        await self.ensure_embeddings(itens, faq_repository)
+        await self.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
 
         query_vector = await self.vector_for(pergunta)
 

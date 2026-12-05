@@ -4,7 +4,14 @@ import pytest
 
 from tests.fakes import prepare_state
 from tests.fakes.openai_embeddings_stub import vetor_para
-from tests.fakes.prepare_state import ESTADOS, exigir_banco_local, perguntas_extras, preparar, vetor_do_item
+from tests.fakes.prepare_state import (
+    ESTADOS,
+    exigir_banco_local,
+    perguntas_extras,
+    preparar,
+    vetor_da_parafrase,
+    vetor_do_item,
+)
 
 
 def test_perguntas_extras_sao_as_100_do_contrato() -> None:
@@ -50,8 +57,17 @@ def test_estados_conhecidos() -> None:
         "seed-50-com-vetor",
         "base-150-sem-vetor",
         "base-0001-com-vetor",
+        "base-vazia",
+        "base-sem-parafrases",
         "demo-sem-vetor",
     }
+
+
+def test_vetor_da_parafrase_e_o_que_o_duble_devolveria_para_o_texto_normalizado() -> None:
+    vetor = vetor_da_parafrase("  Quanto tempo LEVA pra entregar?!")
+
+    assert vetor == vetor_para("quanto tempo leva pra entregar")
+    assert len(vetor) == 1536
 
 
 def _registrar_passos(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -63,28 +79,46 @@ def _registrar_passos(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def resumo(estado: str) -> str:
         return estado
 
+    def sufixo(com_parafrases: bool) -> str:
+        return "" if com_parafrases else " sem paráfrases"
+
     url_local = "postgresql+asyncpg://postgres:postgres@127.0.0.1:55433/faq_chatbot"
     monkeypatch.setattr(prepare_state, "get_settings", lambda: SimpleNamespace(database_url=url_local))
     monkeypatch.setattr(prepare_state, "_alembic", lambda *args: passos.append("alembic " + " ".join(args)))
-    monkeypatch.setattr(prepare_state, "_recriar_seed", lambda: passo("recriar seed"))
-    monkeypatch.setattr(prepare_state, "_gravar_vetores_do_duble", lambda: passo("gravar vetores"))
+    monkeypatch.setattr(
+        prepare_state, "_recriar_seed", lambda com_parafrases=True: passo("recriar seed" + sufixo(com_parafrases))
+    )
+    monkeypatch.setattr(
+        prepare_state,
+        "_gravar_vetores_do_duble",
+        lambda com_parafrases=True: passo("gravar vetores" + sufixo(com_parafrases)),
+    )
+    monkeypatch.setattr(prepare_state, "_acrescentar_extras", lambda: passo("extras"))
+    monkeypatch.setattr(prepare_state, "_esvaziar", lambda: passo("esvaziar"))
+    monkeypatch.setattr(prepare_state, "_editar_resposta_do_prazo", lambda: passo("editar resposta do prazo"))
     monkeypatch.setattr(prepare_state, "_resumo", resumo)
     return passos
 
 
 @pytest.mark.asyncio
-async def test_base_0001_com_vetor_desce_para_0001_antes_de_recriar_e_gravar(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("estado", "esperado"),
+    [
+        # A 0001 não tem a tabela de paráfrases: o estado desce antes e grava só os itens.
+        (
+            "base-0001-com-vetor",
+            ["alembic downgrade 0001", "recriar seed sem paráfrases", "gravar vetores sem paráfrases"],
+        ),
+        ("seed-50-com-vetor", ["recriar seed", "gravar vetores"]),
+        ("seed-50-sem-vetor", ["recriar seed"]),
+        ("base-150-sem-vetor", ["recriar seed", "extras"]),
+        ("base-vazia", ["esvaziar"]),
+        ("base-sem-parafrases", ["recriar seed sem paráfrases", "editar resposta do prazo"]),
+    ],
+)
+async def test_passos_de_cada_estado(monkeypatch: pytest.MonkeyPatch, estado: str, esperado: list[str]) -> None:
     passos = _registrar_passos(monkeypatch)
 
-    await preparar("base-0001-com-vetor")
+    await preparar(estado)
 
-    assert passos == ["alembic downgrade 0001", "recriar seed", "gravar vetores"]
-
-
-@pytest.mark.asyncio
-async def test_seed_50_com_vetor_nao_mexe_na_revisao(monkeypatch: pytest.MonkeyPatch) -> None:
-    passos = _registrar_passos(monkeypatch)
-
-    await preparar("seed-50-com-vetor")
-
-    assert passos == ["recriar seed", "gravar vetores"]
+    assert passos == esperado
