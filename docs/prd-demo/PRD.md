@@ -156,6 +156,8 @@ Em alto nível:
 
 **Capabilities:**
 - **Configuração da demo:** `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, modelo `text-embedding-3-small` (sem troca de modelo nem de dimensão do vetor).
+- **Texto do vetor do item:** o embedding de cada item vem do texto normalizado da pergunta seguida da resposta. O embedding da pergunta do visitante continua vindo só dela. Mudar a pergunta ou a resposta de um item invalida o vetor dele.
+  - Motivo: na primeira rodada do conjunto inédito, com o vetor só da pergunta, o item certo ficou em 1º ou 2º lugar nas 7 falhas, e as paráfrases que falharam usavam palavras que a pergunta do item não tem (diagnóstico em `docs/similarity_eval_output.txt`).
 - **Limiar próprio do fallback:**
   - Nova variável `FALLBACK_SIMILARITY_THRESHOLD`, com padrão `0.72`. Ela vale só quando o `fuzzy` atua como fallback de `embedding` ou `hybrid`.
   - Com `SIMILARITY_BACKEND=fuzzy`, o `fuzzy` continua usando `SIMILARITY_THRESHOLD`.
@@ -169,13 +171,14 @@ Em alto nível:
   - É idempotente: na segunda execução, gera 0 itens.
   - Imprime `N embeddings gerados, M já existiam`.
 - **Conjunto de avaliação inédito:**
-  - Arquivo `backend/scripts/similarity_holdout_dataset.json`, no mesmo formato do gabarito atual.
-  - Conteúdo: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito nem os 9 do teste de 04/12.
-  - O arquivo é versionado em commit anterior à primeira medição com `embedding`. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
+  - Primeira rodada: `backend/scripts/similarity_holdout_dataset.json`, medida em 2026-12-05 com o vetor só da pergunta. Resultado: 13 de 20 paráfrases corretas e 4 de 20 com item errado, meta não atingida (registro e diagnóstico em `docs/similarity_eval_output.txt`). O conjunto foi gasto: não volta a ser usado para medir nem para ajustar.
+  - Segunda rodada: `backend/scripts/similarity_holdout_v2_dataset.json`, no mesmo formato do gabarito atual, que mede o vetor de pergunta e resposta.
+  - Conteúdo de cada rodada: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito, os 9 do teste de 04/12 nem os casos de uma rodada anterior.
+  - Cada arquivo é versionado em commit anterior à primeira medição dele. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
   - Se a meta não for atingida, as falhas são diagnosticadas caso a caso e documentadas. Um eventual ajuste exige uma nova rodada inédita.
 - **Script de avaliação:** `scripts.eval_similarity` aceita `--dataset <caminho>`. Sem o parâmetro, usa o gabarito atual.
 - **Metas de qualidade:**
-  - Conjunto inédito: pelo menos 16 de 20 paráfrases corretas, no máximo 1 de 20 paráfrases com item errado e 0 de 10 perguntas fora da base com resposta.
+  - Conjunto inédito da segunda rodada: pelo menos 16 de 20 paráfrases corretas, no máximo 1 de 20 paráfrases com item errado e 0 de 10 perguntas fora da base com resposta.
   - Gabarito atual: 21 de 21.
 - **Metas de latência:**
   - Primeira consulta com os 50 itens pendentes: até 5 s, medidos na demo.
@@ -440,14 +443,14 @@ Nas mensagens abaixo, o avaliador respeita o limite de 3 por minuto de F03.
   - Preserva interações (os vínculos com itens excluídos ficam nulos, como o banco já faz), sessões, bloqueios, tentativas inválidas e o cache de embedding.
 - **Embeddings na restauração:**
   - Itens do seed inalterados mantêm o vetor.
-  - Itens recriados ou com a pergunta devolvida ao texto original têm o embedding gerado numa única chamada ao gerador em lote de F01, depois que a transação é confirmada.
+  - Itens recriados ou com a pergunta ou a resposta devolvidas ao texto original têm o embedding gerado numa única chamada ao gerador em lote de F01, depois que a transação é confirmada.
 - **Atomicidade:** as alterações no banco ocorrem numa única transação. Uma segunda execução simultânea recebe 409.
 - **Retorno:** `{itens_restaurados, itens_criados, itens_removidos, categorias_removidas, embeddings_gerados, embeddings_pendentes}`.
 - **Limites de cadastro (sempre, dentro e fora do modo demonstração):**
   - Pergunta com 5 a 300 caracteres e resposta com 1 a 2.000 caracteres, depois de remover espaços das pontas. Fora disso, responde 422 com mensagem do campo.
 - **Teto de itens na demo:** com `DEMO_MODE=1`, no máximo `DEMO_MAX_FAQ_ITEMS=100` itens (ativos e inativos). A criação além disso responde 409.
 - **Embedding na gravação:**
-  - Com `embedding` ou `hybrid`, criar um item ou mudar a pergunta gera o embedding na própria gravação, pelo gerador de F01.
+  - Com `embedding` ou `hybrid`, criar um item ou mudar a pergunta ou a resposta gera o embedding na própria gravação, pelo gerador de F01.
   - Se a OpenAI falhar, o item é salvo sem vetor e o log registra o aviso. A geração na consulta (F01) cobre o pendente.
 - **Documentação:** as variáveis novas (`CRON_SECRET`, `DEMO_MAX_FAQ_ITEMS`) entram na tabela de variáveis do README.
 
@@ -546,9 +549,10 @@ graph TD
 
 ### F01. Busca semântica na demo
 - [ ] Com `SIMILARITY_BACKEND=embedding` e `SIMILARITY_THRESHOLD=0.55`, `scripts.eval_similarity` sem `--dataset` acerta 21 de 21 casos do gabarito atual.
-- [ ] Com `--dataset backend/scripts/similarity_holdout_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base.
-- [ ] O histórico do git mostra o arquivo do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`.
-- [ ] O conjunto inédito tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito ou aos 9 de 04/12.
+- [ ] Com `--dataset backend/scripts/similarity_holdout_v2_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base.
+- [ ] O histórico do git mostra o arquivo da segunda rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`.
+- [ ] O conjunto inédito da segunda rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual aos 21 casos do gabarito, aos 9 de 04/12 ou aos 30 da primeira rodada.
+- [ ] O embedding de cada item vem do texto normalizado da pergunta seguida da resposta, e mudar a resposta de um item invalida o vetor dele.
 - [ ] Com 50 itens sem embedding e o cache de F02 vazio, a primeira consulta faz exatamente 1 chamada à API de embeddings para os itens, mais 1 para a pergunta, e grava os 50 vetores.
 - [ ] Se a chamada de um lote falha depois de outro lote já ter sido gravado, o lote gravado continua no banco e a consulta seguinte envia só os itens restantes.
 - [ ] Com a OpenAI simulada como indisponível e `FALLBACK_SIMILARITY_THRESHOLD=0.72`, os 9 casos de 04/12 não produzem nenhuma resposta com item errado, e "Como recupero minha cenha?" continua respondido com o item "Como recupero minha senha?".
