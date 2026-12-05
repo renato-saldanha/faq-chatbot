@@ -39,6 +39,6 @@
 
 **13. Documentação** - Registrar a variável nova na tabela do README e no `.env.example`, documentar o comando de pré-geração junto de migrations e seed na seção de deploy e atualizar as convenções de arquitetura sobre a gravação de vetores. Ver spec, seção 4 (Documentação e configuração).
 
-### Stage 4: Medição e registro
+### Stage 4: Medição e registro (owner)
 
 **14. Rodadas com a OpenAI real** - Com a chave fornecida pelo dono do projeto e a stack local com o seed, rodar o gabarito atual e o conjunto inédito com a busca semântica e anexar a saída bruta das duas rodadas ao arquivo de saídas da avaliação, num commit posterior ao do conjunto inédito. Se uma meta não for atingida, diagnosticar e documentar cada falha sem ajustar limiar, seed ou parâmetro. Ver spec, Assumptions 13 e 14.

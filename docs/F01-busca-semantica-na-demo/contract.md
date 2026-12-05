@@ -287,7 +287,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - a primeira linha de stdout é `Dataset: similarity_eval_dataset.json (21 casos)`
   - a linha `TOTAL` mostra `21/21`
   - a coluna "Item errado" mostra 0 em todas as categorias
-- notes: usa a API paga da OpenAI; exercitado pelo dono do projeto.
+- notes: owner-executed; manual acceptance — usa a API paga da OpenAI; o dono roda o comando com a chave dele e confere a saída.
 
 #### `CLI-EVAL-02` — o conjunto inédito com a OpenAI real
 - given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY` válida e `OPENAI_BASE_URL` não definida; `seed-50-sem-vetor`
@@ -298,7 +298,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - a linha `parafrase` mostra pelo menos `16/20` acertos
   - a linha `parafrase` mostra no máximo `1/20` em "Item errado"
   - a linha `sem_match` mostra `0/10` em "Item errado"
-- notes: usa a API paga da OpenAI; exercitado pelo dono do projeto. Em `sem_match`, qualquer resposta conta como item errado.
+- notes: owner-executed; manual acceptance — usa a API paga da OpenAI; o dono roda o comando com a chave dele e confere a saída. Em `sem_match`, qualquer resposta conta como item errado.
 
 #### `CLI-EVAL-03` — os 9 casos de 04/12 com a OpenAI indisponível
 - given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `FALLBACK_SIMILARITY_THRESHOLD=0.72`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê iniciado com `--fail-from-call 1 --fail-disconnect`; `seed-50-sem-vetor`
@@ -351,6 +351,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - os dois commits existem
   - são commits diferentes
   - `git merge-base --is-ancestor <commit do arquivo> <commit do resultado>` termina com código 0
+- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto inédito com a API paga e commita a saída (etapa 4 do plano).
 
 ### Documentação
 
@@ -374,4 +375,4 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - em até 5 s depois do clique, uma bolha do bot mostra "O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."
   - a bolha da pergunta não mostra mensagem de erro ("Não foi possível enviar. Toque em Enviar para tentar de novo." nem "Muitas perguntas em pouco tempo. Aguarde um instante antes de tentar de novo.")
   - depois da resposta, todos os itens ativos do banco da demo têm `embedding` não nulo
-- notes: exercitado pelo dono do projeto, contra a demo publicada e com a API paga; a resposta certa para a paráfrase também mostra que respondeu a busca semântica, e não o fallback.
+- notes: owner-executed; manual acceptance — exercitado pelo dono do projeto, contra a demo publicada e com a API paga; a resposta certa para a paráfrase também mostra que respondeu a busca semântica, e não o fallback.
