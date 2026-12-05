@@ -88,14 +88,26 @@ async def test_update_com_pergunta_nova_zera_embedding():
 
 
 @pytest.mark.asyncio
-async def test_update_sem_mudar_pergunta_mantem_embedding():
+async def test_update_com_resposta_nova_zera_embedding():
+    # O vetor do item vem da pergunta seguida da resposta (PRD §6 F01): resposta nova, vetor velho.
     item = FaqItem(id=1, categoria_id=1, pergunta="igual", resposta="r", ativo=True, embedding=[0.1, 0.2])
     repo = FaqRepository(_session_com_item(item))
 
-    await repo.update(1, categoria_id=2, pergunta="igual", resposta="outra resposta", ativo=False)
+    await repo.update(1, categoria_id=1, pergunta="igual", resposta="outra resposta", ativo=True)
 
-    assert item.embedding == [0.1, 0.2]
     assert item.resposta == "outra resposta"
+    assert item.embedding is None
+
+
+@pytest.mark.asyncio
+async def test_update_so_de_categoria_e_ativo_mantem_embedding():
+    item = FaqItem(id=1, categoria_id=1, pergunta="igual", resposta="r", ativo=True, embedding=[0.1, 0.2])
+    repo = FaqRepository(_session_com_item(item))
+
+    await repo.update(1, categoria_id=2, pergunta="igual", resposta="r", ativo=False)
+
+    assert item.categoria_id == 2
+    assert item.embedding == [0.1, 0.2]
 
 
 @pytest.mark.asyncio

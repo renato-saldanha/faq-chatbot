@@ -34,6 +34,15 @@ def normalize_text(texto: str) -> str:
     return texto
 
 
+def texto_do_item(pergunta: str, resposta: str) -> str:
+    """Texto do qual sai o embedding de um item: a pergunta seguida da resposta, normalizadas (PRD §6 F01).
+
+    A resposta traz as palavras que a pergunta cadastrada não tem; a pergunta do visitante continua indo sozinha
+    ao gerador (`vector_for`). Mudar a pergunta ou a resposta invalida o vetor (`FaqRepository.update`).
+    """
+    return normalize_text(f"{pergunta} {resposta}")
+
+
 class SimilarityService(ABC):
     @abstractmethod
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None: ...
@@ -109,7 +118,7 @@ class EmbeddingSimilarityService(SimilarityService):
         if not pendentes:
             return
         ids = [item.id for item in pendentes]
-        textos = [normalize_text(item.pergunta) for item in pendentes]
+        textos = [texto_do_item(item.pergunta, item.resposta) for item in pendentes]
         posicao = 0
         async for lote in self._generator.iter_batches(textos):
             fim = posicao + len(lote.vetores)

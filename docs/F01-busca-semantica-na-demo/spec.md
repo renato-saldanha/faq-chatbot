@@ -1102,13 +1102,16 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `test_ensure_embeddings_50_pendentes_um_lote` | 50 itens sem vetor | 1 chamada ao gerador com 50 textos normalizados; `save_embedding_batch` chamado 1 vez com 50 pares |
 | `test_ensure_embeddings_grava_lote_antes_da_falha` | 150 pendentes, gerador falha no 2º lote | `save_embedding_batch` chamado 1 vez com 100 pares; `APIError` propagada |
 | `test_ensure_embeddings_pendentes_ordenados_por_id` | itens fora de ordem | lote enviado na ordem de `id` |
-| `test_ensure_embeddings_atribui_em_memoria` | vetor gravado | `item.embedding` preenchido sem marcar o objeto como alterado |
-| `test_vector_for_usa_gerador` | pergunta | `generate` chamado com `[texto_normalizado]`, sem a resposta de nenhum item |
-| `test_texto_do_item_junta_pergunta_e_resposta` | pergunta e resposta com acento e pontuação | igual a `normalize_text(f"{pergunta} {resposta}")` |
+| `test_ensure_embeddings_atribui_em_memoria_sem_marcar_como_alterado` | vetor gravado | `item.embedding` preenchido sem marcar o objeto como alterado |
+| `test_vector_for_usa_gerador_com_o_texto_normalizado` | pergunta | `generate` chamado com `[texto_normalizado]` |
+| `test_pergunta_do_visitante_vai_ao_gerador_sem_resposta` | 1 item pendente e a pergunta do visitante | o lote leva `texto_do_item` do item; `generate` recebe só a pergunta normalizada, sem a resposta de nenhum item |
+| `TestTextoDoItem::test_junta_pergunta_e_resposta_normalizadas` | pergunta e resposta com acento e pontuação | igual a `normalize_text(f"{pergunta} {resposta}")` |
+| `TestTextoDoItem::test_entradas_hostis_com_semente_fixa` | 500 pares de texto hostil gerados com `random.Random(20261205)` (vazios, só pontuação, acentos, espaços e quebras de linha) | igual a pergunta e resposta normalizadas em separado, unidas por um espaço quando as duas existem |
 | `test_ensure_embeddings_envia_pergunta_e_resposta` | 2 itens pendentes | textos enviados iguais a `texto_do_item` de cada um, na ordem de `id` |
 | `test_fuzzy_usa_limiar_do_construtor` | `FuzzySimilarityService(threshold=0.72)` e score 0,6875 | `None` |
 | `test_fuzzy_sem_argumento_usa_similarity_threshold` | sem argumento | limiar igual a `similarity_threshold` |
 | `test_fallback_429_responde_pelo_fuzzy_e_loga` | primário levanta `RateLimitError` | resultado do fuzzy; log com a mensagem atual |
+| `test_falha_no_lote_de_pergunta_e_resposta_cai_no_fuzzy_com_o_limiar_do_fallback` | o gerador falha no lote de `texto_do_item` | o lote levava `texto_do_item`; a paráfrase com erro de digitação responde pelo fuzzy (score 0,76) e a pergunta fora da base fica abaixo de 0,72; log com a mensagem do fallback |
 
 **`test_faq_repository.py` (casos novos):**
 
@@ -1116,9 +1119,9 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 |---------------|-------------|------------|
 | `test_save_embedding_batch_executa_update_e_commita` | 2 pares | `session.execute` com UPDATE e 2 conjuntos de parâmetros; `commit` aguardado 1 vez |
 | `test_save_embedding_batch_vazio_nao_toca_sessao` | `[]` | nem `execute` nem `commit` |
-| `test_update_resposta_diferente_zera_embedding` | mesma pergunta, resposta nova | `item.embedding is None` |
-| `test_update_pergunta_diferente_zera_embedding` | pergunta nova, mesma resposta | `item.embedding is None` |
-| `test_update_so_categoria_mantem_embedding` | mesma pergunta e resposta, categoria nova | `item.embedding` igual ao de antes |
+| `test_update_com_resposta_nova_zera_embedding` | mesma pergunta, resposta nova | `item.embedding is None` |
+| `test_update_com_pergunta_nova_zera_embedding` | pergunta nova, mesma resposta | `item.embedding is None` |
+| `test_update_so_de_categoria_e_ativo_mantem_embedding` | mesma pergunta e resposta, categoria e estado ativo novos | `item.embedding` igual ao de antes |
 
 **`test_chat_factory.py`:**
 
@@ -1127,7 +1130,7 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `test_fuzzy_usa_similarity_threshold` | `fuzzy`, 0,65 / 0,72 | `FuzzySimilarityService` com limiar 0,65 |
 | `test_embedding_com_chave_usa_fallback_072` | `embedding` com chave | `FallbackSimilarityService` cujo fuzzy tem 0,72 |
 | `test_hybrid_com_chave_usa_fallback_072` | `hybrid` com chave | idem |
-| `test_embedding_chave_vazia_nao_cria_cliente` | `embedding`, chave `""` | `FuzzySimilarityService` com 0,72; `get_openai_client` não chamado |
+| `test_chave_vazia_nao_cria_cliente_e_usa_fuzzy_072` | `embedding`, chave `""` | `FuzzySimilarityService` com 0,72; `get_openai_client` não chamado |
 | `test_fallback_threshold_configuravel` | `FALLBACK_SIMILARITY_THRESHOLD=0.65` | fuzzy de fallback com 0,65 |
 | `test_backend_invalido_levanta_value_error` | `SIMILARITY_BACKEND=xyz` | `ValueError` (sem mudança) |
 
@@ -1153,9 +1156,9 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `test_dataset_inexistente_sai_com_2` | caminho inexistente | stderr `Arquivo de dataset não encontrado: <caminho>`; código 2 |
 | `test_conta_item_errado_por_tipo` | serviço falso com uma resposta errada em `parafrase` e uma resposta em `sem_match` | coluna "Item errado" `1/…` nas duas linhas e no `TOTAL` |
 
-**`test_similarity_datasets.py`:** `test_holdout_tem_30_casos_e_tipos` (20 `parafrase` e 10 `sem_match`), `test_holdout_esperados_existem_no_seed`, `test_holdout_tres_parafrases_por_categoria`, `test_holdout_sem_repetir_gabarito_nem_0412` (comparação por `normalize_text`), `test_holdout_sem_duplicatas`, `test_demo_0412_tem_os_9_casos`; e, para a segunda rodada, `test_holdout_v2_tem_30_casos_e_tipos`, `test_holdout_v2_esperados_existem_no_seed`, `test_holdout_v2_tres_parafrases_por_categoria`, `test_holdout_v2_sem_repetir_gabarito_0412_nem_primeira_rodada` e `test_holdout_v2_sem_duplicatas`.
+**`test_similarity_datasets.py`:** `test_holdout_tem_30_casos_e_tipos` (20 `parafrase` e 10 `sem_match`), `test_holdout_esperados_existem_no_seed`, `test_holdout_tres_parafrases_por_categoria`, `test_holdout_sem_repetir_gabarito_nem_0412` (comparação por `normalize_text`), `test_holdout_sem_duplicatas`, `test_holdout_nao_repete_perguntas_do_seed`, `test_demo_0412_tem_os_9_casos`. Os testes `test_holdout_*` recebem a fixture `holdout`, parametrizada com os dois arquivos (ids `primeira-rodada` e `segunda-rodada`), e por isso cobrem as duas rodadas com as mesmas regras; `test_segunda_rodada_nao_repete_a_primeira` confere que nenhuma pergunta da segunda rodada é igual, depois de `normalize_text`, a uma da primeira, e a falha mostra só a contagem.
 
-**`test_migration_0002.py`:** `test_upgrade_zera_embeddings` e `test_downgrade_zera_embeddings` (com `alembic.op.execute` substituído, o SQL emitido é `UPDATE faq_item SET embedding = NULL`) e `test_revisao_segue_0001` (`down_revision == "0001"`).
+**`test_migration_0002.py`:** `test_zera_so_os_vetores_dos_itens`, parametrizado com `upgrade` e `downgrade` (com o `op` da migration substituído, o único SQL emitido é `UPDATE faq_item SET embedding = NULL`), e `test_revisao_segue_0001` (`revision == "0002"` e `down_revision == "0001"`).
 
 **`test_openai_embeddings_stub.py`:** `test_responde_vetor_deterministico_1536`, `test_log_registra_input_como_lista`, `test_fail_from_call_com_status_e_codigo`, `test_fail_disconnect_fecha_conexao`.
 

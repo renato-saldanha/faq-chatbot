@@ -17,8 +17,8 @@ class _SessaoFalsa:
         return None
 
 
-def _item(id_: int, pergunta: str, com_vetor: bool = False) -> SimpleNamespace:
-    return SimpleNamespace(id=id_, pergunta=pergunta, embedding=[0.1] if com_vetor else None)
+def _item(id_: int, pergunta: str, com_vetor: bool = False, resposta: str = "Resposta.") -> SimpleNamespace:
+    return SimpleNamespace(id=id_, pergunta=pergunta, resposta=resposta, embedding=[0.1] if com_vetor else None)
 
 
 def _preparar(
@@ -53,7 +53,7 @@ async def test_primeira_execucao_gera_todos(
     assert "50 embeddings gerados, 0 já existiam" in captura.out.splitlines()
     assert captura.err == ""
     assert len(stub.requests()) == 1
-    assert stub.requests()[0]["input"] == [f"pergunta numero {i}" for i in range(1, 51)]
+    assert stub.requests()[0]["input"] == [f"pergunta numero {i} resposta" for i in range(1, 51)]
     repositorio.save_embedding_batch.assert_awaited_once()
     assert len(repositorio.save_embedding_batch.await_args.args[0]) == 50
 
@@ -136,8 +136,28 @@ async def test_pendentes_vao_ordenados_por_id_e_existentes_sao_contados(
     codigo = await gerar_embeddings.run()
 
     assert codigo == 0
-    assert stub.requests()[0]["input"] == ["primeira", "terceira"]
+    assert stub.requests()[0]["input"] == ["primeira resposta", "terceira resposta"]
     assert "2 embeddings gerados, 1 já existiam" in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.asyncio
+async def test_envia_pergunta_e_resposta(
+    stub_factory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = stub_factory()
+    itens = [
+        _item(
+            1, "Qual o prazo de entrega?", resposta="O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região."
+        )
+    ]
+    _preparar(monkeypatch, itens, stub)
+
+    codigo = await gerar_embeddings.run()
+
+    assert codigo == 0
+    assert stub.requests()[0]["input"] == [
+        "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"
+    ]
 
 
 @pytest.mark.asyncio

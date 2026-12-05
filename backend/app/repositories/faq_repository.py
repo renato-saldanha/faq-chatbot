@@ -37,9 +37,10 @@ class FaqRepository:
         item = await self.get_by_id(faq_item_id)
         if item is None:
             return None
-        if item.pergunta != pergunta:
-            # O embedding é o vetor do texto antigo; zerar faz o backend embedding/hybrid recalcular
-            # na próxima consulta (ensure_embeddings só preenche itens com embedding None).
+        if item.pergunta != pergunta or item.resposta != resposta:
+            # O embedding vem da pergunta seguida da resposta (PRD §6 F01); com o texto antigo ele fica errado.
+            # Zerar faz o backend embedding/hybrid recalcular na próxima consulta (ensure_embeddings só preenche
+            # itens com embedding None).
             item.embedding = None
         item.categoria_id = categoria_id
         item.pergunta = pergunta

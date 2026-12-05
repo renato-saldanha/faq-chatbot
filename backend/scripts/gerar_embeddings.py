@@ -20,7 +20,7 @@ from app.api._deps import get_embedding_generator
 from app.config import get_settings
 from app.db import async_session_maker
 from app.repositories.faq_repository import FaqRepository
-from app.services.similarity_service import normalize_text
+from app.services.similarity_service import texto_do_item
 
 
 async def run() -> int:
@@ -35,7 +35,7 @@ async def run() -> int:
         existentes = sum(1 for item in itens if item.embedding is not None)
         pendentes = sorted((item for item in itens if item.embedding is None), key=lambda item: item.id)
         ids = [item.id for item in pendentes]
-        textos = [normalize_text(item.pergunta) for item in pendentes]
+        textos = [texto_do_item(item.pergunta, item.resposta) for item in pendentes]
 
         gerados = 0
         try:

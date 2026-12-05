@@ -19,9 +19,14 @@ def _categoria_por_pergunta() -> dict[str, str]:
     return {pergunta: nome for _slug, nome, itens in SEED for pergunta, _resposta in itens}
 
 
-@pytest.fixture(scope="module")
-def holdout() -> list[dict]:
-    return _carregar("similarity_holdout_dataset.json")
+# As duas rodadas do conjunto inédito seguem as mesmas regras (PRD §6 F01).
+@pytest.fixture(
+    scope="module",
+    params=["similarity_holdout_dataset.json", "similarity_holdout_v2_dataset.json"],
+    ids=["primeira-rodada", "segunda-rodada"],
+)
+def holdout(request: pytest.FixtureRequest) -> list[dict]:
+    return _carregar(request.param)
 
 
 def test_holdout_tem_30_casos_e_tipos(holdout: list[dict]) -> None:
@@ -71,6 +76,14 @@ def test_holdout_nao_repete_perguntas_do_seed(holdout: list[dict]) -> None:
     do_seed = {normalize_text(p) for p in _categoria_por_pergunta()}
 
     assert [c["pergunta"] for c in holdout if normalize_text(c["pergunta"]) in do_seed] == []
+
+
+def test_segunda_rodada_nao_repete_a_primeira() -> None:
+    primeira = {normalize_text(c["pergunta"]) for c in _carregar("similarity_holdout_dataset.json")}
+    segunda = [normalize_text(c["pergunta"]) for c in _carregar("similarity_holdout_v2_dataset.json")]
+
+    # Só a contagem: o texto das perguntas do conjunto inédito não vai para a saída do teste.
+    assert sum(pergunta in primeira for pergunta in segunda) == 0
 
 
 def test_demo_0412_tem_os_9_casos() -> None:
