@@ -186,3 +186,155 @@ sem_match        100.0%      1/1
 ----------------------------------------
 TOTAL            100.0%      21/21
 Latência média: ~330ms (excluindo cache-miss do primeiro cálculo de embeddings)
+
+==================================================================
+F01 — RODADAS COM A OPENAI REAL (2026-12-05, UTC)
+==================================================================
+Configuração: SIMILARITY_BACKEND=embedding, SIMILARITY_THRESHOLD=0.55, modelo text-embedding-3-small.
+Banco local descartável com o estado seed-50-sem-vetor (python -m tests.fakes.prepare_state seed-50-sem-vetor)
+antes de cada rodada. Rodado pelo dono do projeto, com a chave dele, a partir de backend/.
+
+------------------------------------------------------------------
+CLI-EVAL-01 — gabarito atual: python -m scripts.eval_similarity
+------------------------------------------------------------------
+Dataset: similarity_eval_dataset.json (21 casos)
+Tipo         Acerto  Score   Latência   Pergunta
+------------------------------------------------------------------------------------------
+caso_facil   OK      1.00    2710.46ms  Como eu cadastro uma conta nova?
+caso_facil   OK      1.00     378.05ms  Como recupero minha senha?
+caso_facil   OK      1.00     670.49ms  Como cancelo minha conta?
+caso_facil   OK      1.00     666.82ms  Quais formas de pagamento são aceitas?
+caso_facil   OK      1.00     399.27ms  Como solicito reembolso?
+caso_facil   OK      1.00     386.47ms  O aplicativo não abre, o que faço?
+caso_facil   OK      1.00     754.77ms  Qual o prazo de entrega?
+caso_facil   OK      1.00     855.78ms  Como rastreio meu pedido?
+caso_facil   OK      1.00     362.25ms  O que está incluso no plano Premium?
+caso_facil   OK      1.00     378.69ms  Meus dados são compartilhados com terceiros?
+parafrase    OK      0.70     398.95ms  Quero encerrar meu cadastro, como faço?
+parafrase    OK      0.72     399.85ms  Esqueci minha senha, e agora?
+parafrase    OK      0.68     425.99ms  Vocês aceitam boleto?
+parafrase    OK      0.62     718.67ms  Quanto tempo demora pra chegar meu produto?
+parafrase    OK      0.59     367.02ms  Quero falar com uma pessoa de verdade, não um
+typo         OK      0.70     378.47ms  Como recupero minha cenha?
+typo         OK      0.84     359.95ms  Qauis formas de pagameto são aceitas?
+typo         OK      0.79     361.93ms  Como cadastro uma conta noba?
+typo         OK      0.94     395.08ms  Qual o horario de atendimeto?
+typo         OK      0.73     459.06ms  Como rastrio meu pedid?
+sem_match    OK      -        352.00ms  Qual a previsão do tempo amanhã em Marte?
+
+Categoria       Acurácia     Casos   Item errado
+------------------------------------------------
+caso_facil       100.0%      10/10   0/10
+parafrase        100.0%      5/5     0/5
+typo             100.0%      5/5     0/5
+sem_match        100.0%      1/1     0/1
+------------------------------------------------
+TOTAL            100.0%      21/21   0/21
+Latência média: 580.00ms
+
+------------------------------------------------------------------
+CLI-EVAL-02 — conjunto inédito (similarity_holdout_dataset.json), primeira medição:
+python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_dataset.json
+------------------------------------------------------------------
+Dataset: similarity_holdout_dataset.json (30 casos)
+Tipo         Acerto  Score   Latência   Pergunta
+------------------------------------------------------------------------------------------
+parafrase    OK      0.61    1075.77ms  Como faço para criar um perfil no site?
+parafrase    OK      0.75     389.80ms  Quero trocar o e-mail que usei quando me regi
+parafrase    FALHOU  0.64     371.48ms  Errei a senha várias vezes e agora não consig
+parafrase    OK      0.64     449.98ms  Dá para deixar meu acesso mais seguro com um
+parafrase    FALHOU  0.72     399.16ms  Dá para dividir o valor em várias vezes no ca
+parafrase    OK      0.66     410.91ms  Preciso do comprovante fiscal do que comprei
+parafrase    OK      0.75     389.84ms  Meu cartão não passou, o que eu faço agora?
+parafrase    FALHOU  0.57     442.60ms  Quero meu dinheiro de volta por uma compra
+parafrase    FALHOU  -       1370.45ms  O app fecha sozinho logo que eu toco no ícone
+parafrase    FALHOU  -        418.95ms  Até que horas vocês respondem as mensagens?
+parafrase    FALHOU  -        398.88ms  Quero saber como anda o protocolo que abri
+parafrase    OK      0.72     355.39ms  Meu pedido não chegou na data combinada, e ag
+parafrase    OK      0.64     379.37ms  Vocês mandam encomendas para qualquer estado?
+parafrase    OK      0.69     354.84ms  Posso buscar minha compra pessoalmente em alg
+parafrase    FALHOU  0.73     405.79ms  Quanto custa assinar o plano Premium?
+parafrase    OK      0.73     358.71ms  Dá para experimentar o Premium de graça antes
+parafrase    OK      0.74     351.36ms  Se eu me arrepender, consigo sair do Premium
+parafrase    OK      0.67     410.47ms  Vocês vendem as minhas informações para outra
+parafrase    OK      0.61     483.10ms  Quero receber um arquivo com tudo o que vocês
+parafrase    OK      0.56     382.88ms  Chegou uma mensagem estranha dizendo que era
+sem_match    OK      -        391.86ms  Vocês vendem cartão-presente para dar de pres
+sem_match    OK      -        387.99ms  Vocês têm loja em Portugal?
+sem_match    OK      -        399.87ms  Como faço para virar vendedor parceiro no sit
+sem_match    OK      -        399.99ms  Vocês dão desconto para estudantes?
+sem_match    OK      -        416.15ms  Quais são as vagas abertas para trabalhar na
+sem_match    OK      -        415.75ms  Dá para trocar o idioma do aplicativo para in
+sem_match    OK      -        448.14ms  Vocês patrocinam eventos esportivos?
+sem_match    OK      -        356.16ms  Qual a melhor receita de bolo de cenoura?
+sem_match    OK      -        390.03ms  O aplicativo funciona em relógio inteligente?
+sem_match    OK      -        365.62ms  Vocês têm programa de pontos ou cashback?
+
+Categoria       Acurácia     Casos   Item errado
+------------------------------------------------
+parafrase         65.0%      13/20   4/20
+sem_match        100.0%      10/10   0/10
+------------------------------------------------
+TOTAL             76.7%      23/30   4/30
+Latência média: 452.38ms
+
+Meta do conjunto inédito (PRD §6 F01): pelo menos 16/20 paráfrases certas, no máximo 1/20 com item
+errado e 0/10 perguntas fora da base com resposta.
+Resultado: 13/20 paráfrases certas, 4/20 com item errado, 0/10 fora da base com resposta. META NÃO ATINGIDA.
+Nenhum limiar, seed ou parâmetro foi ajustado com base nesta rodada. Qualquer ajuste exige uma nova
+rodada com um conjunto inédito novo, versionado antes de ser medido (PRD §6 F01; spec da F01, Assumption 13).
+
+------------------------------------------------------------------
+Diagnóstico das 7 falhas: os 3 itens mais próximos de cada pergunta e o score do item esperado, com a
+mesma busca e a mesma configuração (script de diagnóstico fora do repositório, rodado logo depois).
+------------------------------------------------------------------
+backend=embedding limiar=0.55
+
+[2] Errei a senha várias vezes e agora não consigo entrar
+     esperado: Meu login foi bloqueado, o que houve?  score=0.5814
+     1. 0.6403  Como recupero minha senha? (devolvido)
+     2. 0.5814  Meu login foi bloqueado, o que houve? <- esperado
+     3. 0.5655  Perdi o acesso ao meu e-mail cadastrado, como faço?
+
+[4] Dá para dividir o valor em várias vezes no cartão?
+     esperado: Posso parcelar minha compra?  score=0.5610
+     1. 0.7226  É possível pagar com mais de um cartão? (devolvido)
+     2. 0.5610  Posso parcelar minha compra? <- esperado
+     3. 0.5200  Como altero o cartão cadastrado?
+
+[7] Quero meu dinheiro de volta por uma compra
+     esperado: Como solicito reembolso?  score=0.5607
+     1. 0.5675  Posso parcelar minha compra? (devolvido)
+     2. 0.5607  Como solicito reembolso? <- esperado
+     3. 0.5427  Recebi um produto errado, o que faço?
+
+[8] O app fecha sozinho logo que eu toco no ícone
+     esperado: O aplicativo não abre, o que faço?  score=0.5430
+     1. 0.5430  O aplicativo não abre, o que faço? <- esperado
+     2. 0.5285  O aplicativo está muito lento, o que fazer?
+     3. 0.4909  Como limpo o cache do aplicativo?
+
+[9] Até que horas vocês respondem as mensagens?
+     esperado: Qual o horário de atendimento?  score=0.5435
+     1. 0.5435  Qual o horário de atendimento? <- esperado
+     2. 0.4179  O que faço se o pedido não chegou no prazo?
+     3. 0.3816  Como falo com um atendente humano?
+
+[10] Quero saber como anda o protocolo que abri
+     esperado: Como acompanho o status do meu chamado?  score=0.4317
+     1. 0.4317  Como acompanho o status do meu chamado? <- esperado
+     2. 0.4056  Como rastreio meu pedido?
+     3. 0.4007  O aplicativo não abre, o que faço?
+
+[14] Quanto custa assinar o plano Premium?
+     esperado: Quais os valores do plano Premium?  score=0.7218
+     1. 0.7279  Como faço upgrade para o plano Premium? (devolvido)
+     2. 0.7218  Quais os valores do plano Premium? <- esperado
+     3. 0.6902  O plano Premium tem período de teste gratuito?
+
+Leitura, sem ajuste:
+- Sem resposta (3): o item esperado ficou em 1º nas três, abaixo do limiar 0,55: [8] 0,5430, [9] 0,5435, [10] 0,4317.
+- Item errado (4): o item esperado ficou em 2º nas quatro. Diferença para o item devolvido: [2] 0,0589, [4] 0,1616, [7] 0,0068, [14] 0,0061.
+- O vetor de cada item vem só do texto normalizado da pergunta do seed (EmbeddingSimilarityService.ensure_embeddings).
+  As paráfrases que falharam usam palavras que a pergunta do item não tem: "dinheiro de volta" e "reembolso",
+  "dividir o valor em várias vezes" e "parcelar", "protocolo" e "chamado".
