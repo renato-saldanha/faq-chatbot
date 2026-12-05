@@ -1,0 +1,35 @@
+---
+name: regras-inviolaveis
+description: Regras invioláveis do projeto — domínio e processo de trabalho. Carregado sempre.
+---
+
+Cite a regra pelo número em código, comentários e PRs ("Regra 3"). Desvio de uma regra: **PARAR**, reportar o trade-off e esperar aprovação. Justificativa longa e histórico vão para o ADR ou para `docs/`, não para este arquivo.
+
+## Regras do domínio
+
+1. **Abaixo do limiar, "não encontrei"; falha da OpenAI cai no `fuzzy`.** Com score abaixo de `SIMILARITY_THRESHOLD` (0,55 na demo), o chat responde "não encontrei". Se a OpenAI falhar (cota, limite de gasto, chave inválida, timeout), o backend registra um aviso no log e responde pelo `fuzzy` com `FALLBACK_SIMILARITY_THRESHOLD` (padrão 0,72): a resposta correta ou "não encontrei", nunca o item errado nem erro 500. Com `SIMILARITY_BACKEND=fuzzy`, vale `SIMILARITY_THRESHOLD`. (fonte: PRD §6 F01)
+2. **O conjunto inédito nunca calibra.** `backend/scripts/similarity_holdout_dataset.json` é versionado em commit anterior à primeira medição com `embedding`, e seus resultados nunca ajustam limiar, seed ou parâmetro. Meta não atingida: diagnosticar e documentar caso a caso; um ajuste exige uma nova rodada inédita. (fonte: PRD §6 F01)
+3. **Modelo e dimensão do embedding não mudam.** `text-embedding-3-small`, vetor de 1.536 dimensões, sem troca de modelo nem de dimensão. (fonte: PRD §6 F01)
+4. **IP nunca em texto puro.** O IP é o primeiro endereço de `X-Forwarded-For` (sem o cabeçalho, o endereço da conexão); o banco guarda só `HMAC-SHA256(IP_HASH_SECRET, ip)` em hexadecimal, e o IP em texto puro nunca é gravado nem registrado em log. (fonte: PRD §6 F03)
+5. **Limites por IP no Postgres e atômicos.** Sessões, ciclos, bloqueios e horários das mensagens por IP ficam no Postgres, para valer entre as instâncias da Vercel; a criação de sessão e o limite por minuto são atômicos por IP, e requisições simultâneas não ultrapassam os limites. (fonte: PRD §6 F03)
+6. **A mensagem de bloqueio nunca dá prazo.** O texto não informa a duração do bloqueio nem quando o acesso volta, e a tabela de variáveis do README lista `DEMO_BLOCK_DAYS` e `DEMO_CYCLE_DAYS` sem os valores usados na demo. (fonte: PRD §6 F03)
+7. **Entrada inválida nunca chama a OpenAI.** A classificação (`vazia`, `repetida`, `sem_sentido`) roda depois do limite por minuto e antes de qualquer chamada à OpenAI ou ao cache, e a resposta nunca revela a contagem de tentativas. (fonte: PRD §6 F04)
+8. **O token de isenção nunca vai ao frontend.** `DEMO_BYPASS_TOKEN` chega no cabeçalho `X-Demo-Bypass`, é comparado em tempo constante e nunca vai para o frontend nem para variáveis `NEXT_PUBLIC_*`; token errado é tratado como requisição comum, sem erro específico. (fonte: PRD §6 F05)
+9. **A restauração só existe na demo.** `/api/maintenance/restore-seed` exige `Authorization: Bearer {CRON_SECRET}`, responde 404 sem `DEMO_MODE=1`, altera o banco numa única transação e preserva interações, sessões, bloqueios, tentativas inválidas e o cache de embedding. (fonte: PRD §6 F07)
+10. **O painel de abuso não mostra IP.** Nenhum IP nem hash de IP aparece na tela ou na resposta de `/api/metrics/abuse`, e entradas inválidas não entram nas métricas existentes. (fonte: PRD §6 F06)
+
+## Processo de trabalho
+
+11. **"Pronto" exige evidência.** Rodar o que prova (`cd backend && ruff check . && ruff format --check . && mypy . && pytest -v && cd ../frontend && npm run lint && npm run typecheck && npm run test && npm run build`). Para o que o usuário lê ou recebe, exercitar ponta a ponta e citar a saída; suíte verde não substitui. Ferramenta ausente: dizer isso e rodar o que existir; nunca declarar verde sem ter rodado.
+12. **Uma tarefa por vez, validada antes da próxima.** Sem validação em lote; lote com mais de 10 itens usa agregado mais amostra de pelo menos 10%.
+13. **Falha pré-existente achada na validação entra no escopo** se custar até 30 min ou 20 correções triviais; maior que isso, reportar e perguntar. Achado pequeno de revisão se corrige na mesma entrega. Sinais de fuga: "fora de escopo", "tratar depois".
+14. **O escopo é o que foi pedido.** Parar e perguntar antes de iniciativa não pedida: refatorar, renomear, "limpar", criar arquivo "útil", ampliar o pedido por interpretação. Única exceção: typo no trecho exato que já está sendo editado.
+15. **TDD para código novo e bugfix.** O teste vermelho vem antes e falha pelo motivo certo (comportamento ausente, não fixture ou import quebrado). Bug achado em revisão ou medição ganha primeiro o teste que o reproduz. Dispensa: typo, refactor mecânico sem mudar comportamento, mudança só de documentação ou configuração.
+16. **Toda mudança entra por branch e PR; nunca commit direto na branch padrão.** O agente commita na branch da funcionalidade (mensagem em pt-BR, no imperativo, com escopo; um commit por fase do `plan.md` e um por ciclo de correção, só com a verificação verde, mais um commit final só com os artefatos da execução: diário, eval-report e progresso), faz push da branch e abre a PR. **Só com a confirmação explícita do dono na sessão, a cada ato:** merge de PR na branch padrão, qualquer mudança direto na branch padrão, `--amend`, `reset --hard`, `rebase` e force push; a confirmação de um ato não vale para o próximo. Trazer a branch padrão para a branch da funcionalidade (sincronizar) não precisa de confirmação. Proibidos ao agente: `--no-verify`, `git add -f`, `git add -A`, `git add .` e desligar a assinatura de commits quando ela existir.
+17. **Merge exige review de um agente de contexto novo.** Antes do merge, o `revisor-de-pr` revisa a PR com contexto novo (recebe a PR e os comandos, nunca a conversa de quem implementou) e roda o teste do que foi implementado, incluindo o de integração quando o comportamento atravessa componentes. O merge continua sendo do dono.
+18. **Documentação muda no mesmo ciclo do código.** Decisão de arquitetura e mudança de comportamento são registradas em `docs/` na mesma entrega; decisão em aberto fica como proposta com responsável, nunca como fato.
+19. **Renomeou ou moveu símbolo** (tabela, coluna, identificador de domínio, tipo de evento, campo de contrato, arquivo citado)? `git grep` do nome antigo no código **e** em `docs/` e `.claude/`. Hit fora do diff é achado, não ruído.
+20. **Infraestrutura só conta como aplicada quando verificada contra o recurso real**, com a fonte de verdade em script ou IaC versionado e idempotente; documentar não é aplicar.
+21. **Uma fase só fecha sem dívida.** Achado de revisão ou decisão pendente da fase não vira "TODO da próxima"; exceção só registrada com data e gatilho (por exemplo, dependência externa bloqueante).
+22. **Segredo nunca aparece em saída de ferramenta.** Só nome e tamanho (`grep -q "^VAR=.\+$"`, `wc`); nunca `cat`, `sed`, `head` ou `grep` de valor em `.env*`, cofre ou credencial. Vazou: avisar na hora, citando só o **nome**, e recomendar rotação.
+23. **Exemplo, teste e prompt usam dado sintético.** Nunca dado pessoal real de cliente ou pessoa em arquivo versionado.
