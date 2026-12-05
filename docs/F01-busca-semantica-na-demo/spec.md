@@ -2,40 +2,46 @@
 
 ## 1. Technical Overview
 
-**O quê.** A busca semântica (`SIMILARITY_BACKEND=embedding`, OpenAI `text-embedding-3-small`, cosseno no pgvector) passa a ser a configuração de produção da demo, com quatro mudanças no backend. (1) Um gerador de embeddings em lote, que envia até 100 textos por chamada à API e entrega cada lote assim que ele volta. (2) A geração preguiçosa dos itens sem vetor usa esse gerador e grava cada lote no banco antes de pedir o próximo. (3) Um limiar próprio para o `fuzzy` quando ele atua como fallback de `embedding` ou `hybrid` (`FALLBACK_SIMILARITY_THRESHOLD`, padrão `0.72`). (4) Um comando de pré-geração (`python -m scripts.gerar_embeddings`). (5) O vetor de cada item vem do texto normalizado da pergunta seguida da resposta; editar a pergunta ou a resposta zera o vetor do item, e uma migration de dados zera os vetores gravados antes, que vinham só da pergunta. A feature também versiona dois conjuntos de avaliação inéditos (20 paráfrases e 10 perguntas fora da base cada), um por rodada, estende `scripts.eval_similarity` com `--dataset` e com a contagem de respostas com item errado, e registra a medição em `docs/similarity_eval_output.txt`.
+**O quê.** A busca semântica (`SIMILARITY_BACKEND=embedding`, OpenAI `text-embedding-3-small`, cosseno no pgvector) passa a ser a configuração de produção da demo, com estas mudanças no backend. (1) Um gerador de embeddings em lote, que envia até 100 textos por chamada à API e entrega cada lote assim que ele volta. (2) A geração preguiçosa dos itens sem vetor usa esse gerador e grava cada lote no banco antes de pedir o próximo. (3) Um limiar próprio para o `fuzzy` quando ele atua como fallback de `embedding` ou `hybrid` (`FALLBACK_SIMILARITY_THRESHOLD`, padrão `0.72`). (4) Um comando de pré-geração (`python -m scripts.gerar_embeddings`). (5) O vetor de cada item vem do texto normalizado da pergunta seguida da resposta; editar a pergunta ou a resposta zera o vetor do item, e uma migration de dados zera os vetores gravados antes, que vinham só da pergunta. (6) Cada um dos 50 itens do seed ganha 5 paráfrases versionadas, numa tabela nova (`faq_parafrase`), cada uma com o próprio vetor; com o `embedding`, o score de um item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele; editar a pergunta ou a resposta apaga as paráfrases do item, e excluir o item também. (7) Uma camada de confirmação: com score de pelo menos `SIMILARITY_THRESHOLD` (0,55) e abaixo de `DIRECT_ANSWER_THRESHOLD` (0,70), um modelo de linguagem (`VERIFICATION_MODEL`, padrão `gpt-4.1-mini`) diz se a resposta do item cobre a pergunta; sem o `SIM`, o chat responde "não encontrei". A feature também versiona o conjunto de calibração (64 casos) e três conjuntos de avaliação inéditos (20 paráfrases e 10 perguntas fora da base cada), um por rodada, estende `scripts.eval_similarity` com `--dataset` e com a contagem de respostas com item errado, e registra a medição em `docs/similarity_eval_output.txt`.
 
-**Por quê.** Hoje a primeira consulta com o `embedding` faz uma chamada à API por item (51 requisições para 50 itens pendentes e a pergunta, sonda P2) e só grava no fim, o que levou 18,2 s na avaliação local e perde tudo se a função serverless for interrompida. O fallback léxico usa o mesmo `SIMILARITY_THRESHOLD` do backend principal: com `0.55`, 4 dos 9 casos de 04/12 recebem o item errado quando a OpenAI falha (sonda P3). Com a chave vazia, o código atual ainda tenta chamar a API em toda consulta (sonda P5). E o resultado de 21/21 do `embedding` veio do mesmo gabarito usado para calibrar, sem prova de generalização. A primeira rodada do conjunto inédito, com o vetor só da pergunta, deu 13 de 20 paráfrases certas e 4 de 20 com item errado (meta não atingida); nas 7 falhas o item certo ficou em 1º ou 2º lugar, e as paráfrases que falharam usavam palavras que a pergunta do item não tem (`docs/similarity_eval_output.txt`). Daí o vetor de pergunta e resposta e a segunda rodada (PRD §6 F01).
+**Por quê.** Hoje a primeira consulta com o `embedding` faz uma chamada à API por item (51 requisições para 50 itens pendentes e a pergunta, sonda P2) e só grava no fim, o que levou 18,2 s na avaliação local e perde tudo se a função serverless for interrompida. O fallback léxico usa o mesmo `SIMILARITY_THRESHOLD` do backend principal: com `0.55`, 4 dos 9 casos de 04/12 recebem o item errado quando a OpenAI falha (sonda P3). Com a chave vazia, o código atual ainda tenta chamar a API em toda consulta (sonda P5). E o resultado de 21/21 do `embedding` veio do mesmo gabarito usado para calibrar, sem prova de generalização. A primeira rodada do conjunto inédito, com o vetor só da pergunta, deu 13 de 20 paráfrases certas e 4 de 20 com item errado; a segunda, com o vetor de pergunta e resposta, deu 6 de 20 certas e 6 de 20 com item errado (metas não atingidas). Na segunda rodada, o item certo ficou em 1º, com score abaixo do limiar, em 6 das 8 paráfrases sem resposta, e as mensagens longas tiveram scores baixos para todos os itens (`docs/similarity_eval_output.txt`). No conjunto de calibração, as paráfrases por item levaram o item certo ao 1º lugar em 47 de 48 casos, contra 39 de 48 sem elas; mas as perguntas fora da base do mesmo assunto também sobem (máximo de 0,70, contra mediana de 0,76 nos acertos), e nenhum limiar único separa os dois grupos. Com a confirmação na faixa de 0,55 a 0,70, a calibração ficou com 47 de 48 corretas, 1 com item errado e 0 de 16 fora da base respondidas; o gabarito, com 21 de 21; e os 9 casos de 04/12, corretos. Daí as paráfrases, a confirmação e a terceira rodada (PRD §6 F01).
 
 **Escopo.** Escopo completo da F01 (o PRD não divide F01 em Core e Full).
 
 **Included:**
 - Gerador de embeddings em lote, exposto como serviço para consumidores fora desta feature (F02 e F07, PRD §6 *Provides*): entrada é uma lista de textos normalizados; saída é um vetor de 1.536 dimensões por texto, mais o nome do modelo.
-- Geração preguiçosa em lote na consulta do chat (`embedding` e `hybrid`), com gravação por lote, retomada dos itens restantes na consulta seguinte e tolerância a duas consultas simultâneas que gerem o mesmo lote.
+- Geração preguiçosa em lote na consulta do chat (`embedding` e `hybrid`), com gravação por lote, retomada dos itens restantes na consulta seguinte e tolerância a duas consultas simultâneas que gerem o mesmo lote. Com o `embedding`, as paráfrases dos itens ativos sem vetor entram nos mesmos lotes, depois dos itens.
 - Embedding da pergunta do visitante pelo mesmo gerador (lote de um texto), para que um cache colocado na frente do gerador valha também para as perguntas.
 - `FALLBACK_SIMILARITY_THRESHOLD` (padrão `0.72`), aplicado só ao `fuzzy` de fallback; o backend `fuzzy` puro continua usando `SIMILARITY_THRESHOLD`.
 - Chave da OpenAI vazia com `embedding` ou `hybrid`: o backend sobe, registra `OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy` e atende toda consulta pelo fallback, sem nenhuma chamada à API.
-- Comando `python -m scripts.gerar_embeddings`, idempotente, com as mensagens e os códigos de saída do PRD.
+- Comando `python -m scripts.gerar_embeddings`, idempotente, com as mensagens e os códigos de saída do PRD, contando itens e paráfrases.
 - Texto do vetor do item: a pergunta seguida da resposta, normalizadas, numa função única usada pela busca e pelo comando de pré-geração. A pergunta do visitante continua indo sozinha ao gerador.
-- Edição de um item pelo painel do admin (`PUT /api/faq/{id}`): mudar a pergunta ou a resposta zera o vetor do item, que a consulta seguinte gera de novo.
-- Migration de dados `0002`, que zera os vetores gravados antes desta feature (vindos só da pergunta).
-- Conjunto inédito da primeira rodada `backend/scripts/similarity_holdout_dataset.json` (30 casos, medido e gasto), conjunto inédito da segunda rodada `backend/scripts/similarity_holdout_v2_dataset.json` (30 casos, versionado no commit `c178859`, antes de qualquer medição) e conjunto dos 9 casos de 04/12 `backend/scripts/similarity_demo_0412_dataset.json`, no formato do gabarito atual.
+- Edição de um item pelo painel do admin (`PUT /api/faq/{id}`): mudar a pergunta ou a resposta zera o vetor do item, que a consulta seguinte gera de novo, e apaga as paráfrases dele; mudar só a categoria ou o estado ativo mantém os dois. Excluir o item (`DELETE /api/faq/{id}`) apaga as paráfrases dele.
+- Migration de dados `0002`, que zera os vetores gravados antes desta feature (vindos só da pergunta), e migration de esquema `0003`, que cria a tabela `faq_parafrase`.
+- Paráfrases do seed: 5 por item (2 reformulações curtas e 3 mensagens longas), versionadas em `backend/scripts/seed_faq.py`; o seed cria as paráfrases numa base vazia e as acrescenta, numa base já populada, aos itens iguais aos do seed que ainda não têm nenhuma.
+- Busca do `embedding` pelo maior cosseno entre a pergunta e os vetores do item e das paráfrases dele, calculado no Postgres. O `hybrid` e o `fuzzy` não usam as paráfrases.
+- Confirmação na faixa intermediária, com `DIRECT_ANSWER_THRESHOLD` (padrão `0.70`) e `VERIFICATION_MODEL` (padrão `gpt-4.1-mini`), num componente único com timeout curto e sem novas tentativas. A falha da confirmação leva a "não encontrei", nunca ao `fuzzy`.
+- Conjunto de calibração `backend/scripts/similarity_calibration_dataset.json` (48 paráfrases longas, 8 por categoria, e 16 perguntas fora da base), que serve para escolher limiares e não mede as metas.
+- Conjunto inédito da primeira rodada `backend/scripts/similarity_holdout_dataset.json` (30 casos, medido e gasto), da segunda rodada `backend/scripts/similarity_holdout_v2_dataset.json` (30 casos, medido e gasto), da terceira rodada `backend/scripts/similarity_holdout_v3_dataset.json` (30 casos, escrito e revisado por agentes de contexto novo e versionado antes de qualquer medição, com o registro da revisão em `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md`) e conjunto dos 9 casos de 04/12 `backend/scripts/similarity_demo_0412_dataset.json`, no formato do gabarito atual.
 - `scripts.eval_similarity --dataset <caminho>` (sem o parâmetro, usa o gabarito atual), com o cabeçalho do dataset e a coluna "Item errado" no resumo.
-- Rodadas de medição com a OpenAI real (gabarito e conjunto inédito da segunda rodada) anexadas a `docs/similarity_eval_output.txt`, num commit posterior ao commit que versiona esse conjunto. A primeira rodada já está registrada no mesmo arquivo.
-- Dublê local da API de embeddings (`backend/tests/fakes/openai_embeddings_stub.py`), ligado ao backend pela variável `OPENAI_BASE_URL` que o SDK da OpenAI já lê, para exercitar o comportamento sem custo e sem chamar a API real.
-- Documentação: `FALLBACK_SIMILARITY_THRESHOLD` na tabela de variáveis do README e no `.env.example`; o comando de pré-geração na seção de deploy do README, com o aviso de que a migration `0002` zera os vetores; o texto do vetor do item e a invalidação nas convenções de arquitetura.
+- Rodadas de medição com a OpenAI real (gabarito e conjunto inédito da terceira rodada) anexadas a `docs/similarity_eval_output.txt`, num commit posterior ao commit que versiona esse conjunto. A primeira e a segunda rodadas já estão registradas no mesmo arquivo.
+- Dublê local da API da OpenAI (`backend/tests/fakes/openai_embeddings_stub.py`), com o endpoint de embeddings e o de confirmação (`/v1/chat/completions`), ligado ao backend pela variável `OPENAI_BASE_URL` que o SDK da OpenAI já lê, para exercitar o comportamento sem custo e sem chamar a API real.
+- Documentação: `FALLBACK_SIMILARITY_THRESHOLD`, `DIRECT_ANSWER_THRESHOLD` e `VERIFICATION_MODEL` na tabela de variáveis do README e no `.env.example`; o comando de pré-geração na seção de deploy do README, com o aviso de que a migration `0002` zera os vetores e de que o seed completa as paráfrases; o texto do vetor do item, as paráfrases, a confirmação e a invalidação nas convenções de arquitetura.
 
 **Input contracts (Consumes):** nenhum. A F01 não depende de outra feature (PRD §8).
 
 **Output contracts (Provides):**
 - Gerador de embeddings em lote (`EmbeddingBatchGenerator`, seção 5.4), usado por F02 (cache por hash, que vai envolver o gerador) e F07 (embedding na gravação e na restauração).
-- Conjunto de avaliação inédito da segunda rodada (`backend/scripts/similarity_holdout_v2_dataset.json`, seção 6.2), usado por F05 (script de teste no ar). O da primeira rodada fica versionado só como registro.
+- Conjunto de avaliação inédito da terceira rodada (`backend/scripts/similarity_holdout_v3_dataset.json`, seção 6.2), usado por F05 (script de teste no ar). Os da primeira e da segunda rodadas ficam versionados só como registro.
 - Função do texto do vetor do item (`texto_do_item`, decisão D14), que F07 vai usar ao gerar o vetor na gravação e na restauração.
+- Tabela `faq_parafrase` e o dicionário `PARAFRASES_DO_SEED` (decisões D17 e D18), que F07 vai usar para recriar as paráfrases do seed na restauração diária (PRD §6 F01, "Paráfrases por item", e §9, *Cross-Feature Integration*).
 
 **Excluded (outras features ou fora do produto):**
 - Cache de embedding por hash (F02). O gerador não guarda nada entre chamadas.
 - Sessões, limites por IP e entradas inválidas (F03, F04). O limite atual de 10 perguntas por minuto por IP não muda.
 - Script de teste no ar, token de isenção e reescrita das seções da demo no README (F05).
-- Embedding na gravação de itens, restauração diária e limites de cadastro (F07). A F01 só zera o vetor quando a pergunta ou a resposta muda; gerar o vetor na própria gravação é da F07.
+- Embedding na gravação de itens, restauração diária e limites de cadastro (F07). A F01 só zera o vetor e apaga as paráfrases quando a pergunta ou a resposta muda; gerar o vetor na própria gravação e recriar as paráfrases do seed na restauração são da F07.
+- Paráfrases para itens criados no painel: um item novo é buscado só pelo vetor de pergunta e resposta (decisão do dono de 2026-12-05).
 - Configuração das variáveis na Vercel e criação da chave da OpenAI com teto de US$ 1: feitas pelo dono do projeto, fora do produto (PRD §7, "Operação").
 - Qualquer mudança no frontend.
 
@@ -46,56 +52,70 @@
 | Provides | Seção 1 (Output contracts), seção 5.4 (interface do gerador), seção 6.2 (formato do conjunto inédito) |
 | Capabilities: configuração da demo, limiar do fallback | Seção 3 (decisões D6 e D7), seção 4 (`config.py`, `chat.py`) |
 | Capabilities: texto do vetor do item | Seção 3 (D14 a D16), seção 4, seção 5.6, seção 6.1 |
-| Capabilities: geração em lote | Seção 3 (D1 a D5), seção 5.4, seção 6.1 |
+| Capabilities: paráfrases por item | Seção 3 (D17 a D22 e D29), seção 4, seções 5.6, 5.7 e 5.9, seção 6.1 |
+| Capabilities: confirmação na faixa intermediária | Seção 3 (D23 a D26), seção 4, seções 5.1, 5.5 e 5.8 |
+| Capabilities: conjunto de calibração | Seção 3 (D27), seção 6.2 |
+| Capabilities: geração em lote | Seção 3 (D1 a D5 e D20), seção 5.4, seção 6.1 |
 | Capabilities: comando de pré-geração | Seção 5.2 |
-| Capabilities: conjunto inédito, script de avaliação, metas de qualidade | Seção 5.3, seção 6.2, seção 3 (D11 a D13) |
-| Capabilities: metas de latência, chave de API | Seção 3 (D3), Assumptions |
+| Capabilities: conjunto inédito, script de avaliação, metas de qualidade | Seção 5.3, seção 6.2, seção 3 (D11 a D13 e D28) |
+| Capabilities: metas de latência, chave de API | Seção 3 (D3 e D24), Assumptions |
 | Capabilities: documentação | Seção 4 (README, `.env.example`) |
-| Experience 1 a 6 | Seção 2 (fluxo), seção 5.1 |
-| Error Handling | Seção 5.1 (tabela de comportamento), seção 5.2 (códigos de saída) |
+| Experience 1 a 7 | Seção 2 (fluxo), seções 5.1 e 5.2 |
+| Error Handling | Seção 5.1 (tabela de comportamento), seção 5.2 (códigos de saída), seção 5.8 (falha da confirmação) |
 
 ## 2. Architecture Impact
 
-Componentes afetados (todos no backend; frontend e banco sem mudança de esquema):
+Componentes afetados (todos no backend; frontend sem mudança):
 
-- `backend/app/config.py`: novo campo `fallback_similarity_threshold`.
+- `backend/app/config.py`: novos campos `fallback_similarity_threshold`, `direct_answer_threshold` e `verification_model`.
 - `backend/app/services/embedding_generator.py` (novo): gerador em lote.
-- `backend/app/services/similarity_service.py`: geração pendente em lote, pergunta pelo gerador, limiar injetado no fuzzy, texto do vetor do item (`texto_do_item`).
-- `backend/app/repositories/faq_repository.py`: gravação de vetores por lote; a edição zera o vetor quando a pergunta ou a resposta muda.
-- `backend/app/api/_deps.py`: fábricas do cliente OpenAI e do gerador (uma instância por processo).
-- `backend/app/api/chat.py`: montagem dos backends com os dois limiares e atalho para chave vazia.
+- `backend/app/services/similarity_service.py`: geração pendente em lote (itens e, com o `embedding`, paráfrases), pergunta pelo gerador, limiar injetado no fuzzy, texto do vetor do item (`texto_do_item`), camada de confirmação (`ConfirmingSimilarityService`) e `MatchResult.pergunta`.
+- `backend/app/services/answer_verifier.py` (novo): componente único da confirmação.
+- `backend/app/models/faq_parafrase.py` (novo) e `backend/app/models/__init__.py`: modelo `FaqParafrase`.
+- `backend/app/repositories/faq_repository.py`: gravação de vetores por lote; pendentes, contagem e gravação por lote das paráfrases; busca pelo menor distância entre item e paráfrases; a edição zera o vetor e apaga as paráfrases quando a pergunta ou a resposta muda.
+- `backend/app/api/_deps.py`: fábricas do cliente OpenAI, do gerador e do verificador (uma instância por processo).
+- `backend/app/api/chat.py`: montagem dos backends com os dois limiares, a camada de confirmação e o atalho para chave vazia.
 - `backend/app/main.py`: aviso de inicialização com chave vazia.
-- `backend/scripts/gerar_embeddings.py` (novo) e `backend/scripts/eval_similarity.py`.
-- `backend/scripts/similarity_holdout_dataset.json`, `backend/scripts/similarity_holdout_v2_dataset.json` e `backend/scripts/similarity_demo_0412_dataset.json` (novos).
+- `backend/scripts/gerar_embeddings.py` (novo), `backend/scripts/eval_similarity.py` e `backend/scripts/seed_faq.py` (paráfrases do seed).
+- `backend/scripts/similarity_holdout_dataset.json`, `similarity_holdout_v2_dataset.json`, `similarity_holdout_v3_dataset.json`, `similarity_calibration_dataset.json` e `similarity_demo_0412_dataset.json` (novos).
 - `backend/alembic/versions/0002_vetor_pergunta_e_resposta.py` (novo): migration de dados que zera os vetores antigos.
-- `backend/tests/fakes/openai_embeddings_stub.py` (novo): dublê HTTP da API de embeddings.
+- `backend/alembic/versions/0003_parafrases_do_item.py` (novo): migration de esquema da tabela `faq_parafrase`.
+- `backend/tests/fakes/openai_embeddings_stub.py` (novo): dublê HTTP da API de embeddings e da confirmação; `backend/tests/fakes/similares_confirmacao.json` (novo): cossenos programados para os cenários da faixa.
 - `backend/tests/fakes/prepare_state.py` (novo): preparador dos estados de `Persistent state` do contrato.
+- `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` (novo): registro da revisão dos rótulos da terceira rodada.
 
 ```mermaid
 graph TD
     V[Visitante] --> ASK["POST /api/chat/ask"]
     ASK --> CS[ChatService]
     CS --> FB[FallbackSimilarityService]
-    FB --> ES["EmbeddingSimilarityService (ou Hybrid)"]
-    FB -.->|APIError| FZ["FuzzySimilarityService (limiar 0.72)"]
+    FB --> CF["ConfirmingSimilarityService"]
+    CF --> ES["EmbeddingSimilarityService (ou Hybrid)"]
+    CF -->|"0,55 ≤ score < 0,70"| AV[AnswerVerifier]
+    AV --> CHAT["API de chat (OpenAI ou stub via OPENAI_BASE_URL)"]
+    FB -.->|"APIError dos embeddings"| FZ["FuzzySimilarityService (limiar 0.72)"]
     ES --> REPO[FaqRepository]
     ES --> GEN[EmbeddingBatchGenerator]
     GEN --> OAI["API de embeddings (OpenAI ou stub via OPENAI_BASE_URL)"]
-    REPO --> DB["Postgres + pgvector"]
+    REPO --> DB["Postgres + pgvector (faq_item, faq_parafrase)"]
     CLI1["python -m scripts.gerar_embeddings"] --> GEN
     CLI1 --> REPO
     CLI2["python -m scripts.eval_similarity --dataset"] --> FB
+    CLI3["python -m scripts.seed_faq"] --> DB
     F02["F02 cache (futuro)"] -.->|envolve| GEN
     F07["F07 gravação e restauração (futuro)"] -.->|usa| GEN
 ```
 
-Fluxo da consulta com `embedding` (Experience 1 a 5):
+Fluxo da consulta com `embedding` (Experience 1 a 6):
 
 1. `find_best_match` normaliza a pergunta (`normalize_text`, já existente) e carrega os itens ativos.
-2. Os itens sem vetor, ordenados por `id`, vão ao gerador em lotes de até 100 textos; o texto de cada item é a pergunta seguida da resposta, normalizadas (`texto_do_item`, D14). Cada lote que volta é gravado no banco e atribuído em memória antes do próximo lote ser pedido.
+2. Os itens sem vetor, ordenados por `id`, e depois as paráfrases desses itens ativos sem vetor, ordenadas por `id`, vão ao gerador em lotes de até 100 textos; o texto de cada item é a pergunta seguida da resposta, normalizadas (`texto_do_item`, D14), e o de cada paráfrase é o texto dela normalizado (D20). Cada lote que volta é gravado no banco (e, para os itens, atribuído em memória) antes do próximo lote ser pedido.
 3. A pergunta normalizada vai ao gerador como um lote de um texto.
-4. O item mais próximo por cosseno sai do Postgres (`find_nearest_by_embedding`, já existente). Com score de pelo menos `SIMILARITY_THRESHOLD`, a resposta é o item; abaixo disso, a mensagem atual de "não encontrei".
-5. Qualquer `openai.APIError` nos passos 2 e 3 (cota, limite de gasto, chave inválida, timeout, rede) é capturado pelo `FallbackSimilarityService`, que registra `Falha na API OpenAI em find_best_match, usando fallback fuzzy` e responde pelo fuzzy com `FALLBACK_SIMILARITY_THRESHOLD`. Lotes gravados no passo 2 continuam no banco.
+4. O Postgres calcula a distância de cosseno entre a pergunta e o vetor de cada item candidato e de cada paráfrase dele, e devolve o item da menor distância (`find_nearest_by_embedding`, D22). Score = 1 − distância. Abaixo de `SIMILARITY_THRESHOLD`, "não encontrei".
+5. A camada de confirmação (D23) recebe o item: com score de pelo menos `DIRECT_ANSWER_THRESHOLD`, a resposta é o item; abaixo disso, o `AnswerVerifier` (D24) pergunta ao modelo de linguagem se a resposta do item cobre a pergunta. Com `SIM`, a resposta é o item; com qualquer outra resposta, ou com falha da chamada (que registra `Falha na confirmação da resposta, respondendo não encontrei` com o tipo e o status do erro), a mensagem atual de "não encontrei".
+6. Qualquer `openai.APIError` nos passos 2 e 3 (cota, limite de gasto, chave inválida, timeout, rede) é capturado pelo `FallbackSimilarityService`, que registra `Falha na API OpenAI em find_best_match, usando fallback fuzzy` e responde pelo fuzzy com `FALLBACK_SIMILARITY_THRESHOLD`. Lotes gravados no passo 2 continuam no banco. A falha da confirmação (passo 5) não chega ao `FallbackSimilarityService`: o `AnswerVerifier` a trata e devolve `NAO`.
+
+Com o `hybrid`, o passo 2 gera só os itens (sem paráfrases), o passo 4 continua sendo o cálculo híbrido atual, em Python, sobre os vetores dos itens, e os passos 5 e 6 valem como acima.
 
 ## 3. Technical Decisions
 
@@ -111,31 +131,51 @@ Fluxo da consulta com `embedding` (Experience 1 a 5):
 | D8. Dublê da OpenAI | Servidor HTTP só com a biblioteca padrão em `backend/tests/fakes/openai_embeddings_stub.py`, que atende `POST /v1/embeddings`, devolve vetores determinísticos de 1.536 dimensões, grava cada requisição num log JSONL e pode falhar a partir da N-ésima chamada (status configurável, código de erro configurável ou conexão derrubada). O backend chega a ele por `OPENAI_BASE_URL`, sem código de aplicação. | Biblioteca de mock HTTP (por exemplo, `respx`) ou um proxy. | Nenhuma dependência nova; o mesmo dublê serve aos testes automatizados (porta efêmera) e à verificação do contrato contra o backend real. Vetores derivados de hash não têm semântica: textos idênticos casam com score 1,0 e textos diferentes ficam perto de 0, o que basta para os comportamentos de lote e de fallback. A qualidade semântica só é medida com a OpenAI real. |
 | D9. Comando de pré-geração | `scripts/gerar_embeddings.py` verifica a chave antes de abrir o banco; considera só itens ativos; sucesso em stdout, erros em stderr; não depende de `SIMILARITY_BACKEND`. | Exigir `SIMILARITY_BACKEND=embedding`. | O dono do projeto pode pré-gerar antes de trocar o backend da demo. |
 | D10. Casos de 04/12 versionados | `backend/scripts/similarity_demo_0412_dataset.json`, no formato do gabarito: 5 `parafrase`, 1 `typo`, 1 `caso_facil` ("Quais formas de pagamento vocês aceitam?") e 2 `sem_match`. | Lista embutida num teste. | Arquivo legível por `eval_similarity --dataset` e reaproveitável depois. |
-| D11. `--dataset` | `argparse`; o caminho vale como foi dado (relativo ao diretório atual ou absoluto); se não existir e começar com `backend/`, o prefixo é removido e o resto é resolvido a partir da raiz do backend. Arquivo inexistente: código 2 e `Arquivo de dataset não encontrado: <caminho dado>` em stderr, antes de abrir o banco. | Aceitar só caminho relativo a `backend/`. | O comando do PRD (`--dataset backend/scripts/similarity_holdout_v2_dataset.json`) funciona rodando de `backend/`, como os demais scripts, e dentro do container (`/app`). |
+| D11. `--dataset` | `argparse`; o caminho vale como foi dado (relativo ao diretório atual ou absoluto); se não existir e começar com `backend/`, o prefixo é removido e o resto é resolvido a partir da raiz do backend. Arquivo inexistente: código 2 e `Arquivo de dataset não encontrado: <caminho dado>` em stderr, antes de abrir o banco. | Aceitar só caminho relativo a `backend/`. | O comando do PRD (`--dataset backend/scripts/similarity_holdout_v3_dataset.json`) funciona rodando de `backend/`, como os demais scripts, e dentro do container (`/app`). |
 | D12. Saída do `eval_similarity` | Primeira linha `Dataset: <nome do arquivo> (<n> casos)`. A tabela por caso não muda. O resumo por categoria ganha a coluna "Item errado" (respondido com um item diferente do esperado; em `sem_match`, qualquer resposta conta). A linha `TOTAL` também mostra o total de itens errados. Código de saída 0 sempre que a rodada termina. | Uma seção separada de itens errados. | Mantém a leitura das rodadas antigas e mostra numa linha as três metas do conjunto inédito. |
-| D13. Originalidade do conjunto inédito | Comparação depois de `normalize_text` (minúsculas, sem acentos, sem pontuação) contra os 21 casos do gabarito, os 9 de 04/12 e, na segunda rodada, os 30 da primeira, e entre os próprios 30 casos. Categoria de uma paráfrase é a categoria, no seed, da pergunta esperada. | Igualdade literal. | Uma variação só de pontuação ou acento não conta como pergunta nova. |
+| D13. Originalidade do conjunto inédito | Comparação depois de `normalize_text` (minúsculas, sem acentos, sem pontuação) contra os 21 casos do gabarito, os 9 de 04/12, os casos das rodadas anteriores (na terceira rodada, os 60 da primeira e da segunda), os 64 do conjunto de calibração e as 250 paráfrases dos itens (na terceira rodada), e entre os próprios 30 casos. Categoria de uma paráfrase é a categoria, no seed, da pergunta esperada. | Igualdade literal. | Uma variação só de pontuação ou acento não conta como pergunta nova. |
 | D14. Texto do vetor do item | Função pública `texto_do_item(pergunta: str, resposta: str) -> str` em `app/services/similarity_service.py`, ao lado de `normalize_text`, que devolve `normalize_text(f"{pergunta} {resposta}")`. `ensure_embeddings`, `scripts/gerar_embeddings.py` e `tests/fakes/prepare_state.py` a usam; F07 vai usá-la na gravação e na restauração. `vector_for` não muda: a pergunta do visitante vai sozinha ao gerador. | Um modelo com rótulos ("Pergunta: … Resposta: …") ou outro separador. | É a forma medida no experimento de calibração (30 de 30 no gabarito e nos casos de 04/12; menor acerto 0,5701, maior score fora da base 0,3656). `normalize_text` remove a pontuação, então um separador não sobreviveria. Um ponto só evita que busca, pré-geração e estados de teste divirjam. |
 | D15. Invalidação na edição | `FaqRepository.update` zera `embedding` quando a `pergunta` ou a `resposta` recebida difere, letra a letra, da gravada (hoje a condição só olha a pergunta). Mudar só `categoria_id` ou `ativo` mantém o vetor. | Comparar os textos normalizados (`texto_do_item`), para não invalidar por mudança só de pontuação ou de maiúsculas. | A comparação literal fica no repositório, onde a regra da pergunta já está, sem o repositório conhecer o serviço (`docs/ARQUITETURA.md`); uma regeneração desnecessária custa um texto num lote. |
 | D16. Vetores antigos | Migration Alembic `0002` (`backend/alembic/versions/0002_vetor_pergunta_e_resposta.py`, `down_revision = "0001"`) só com `UPDATE faq_item SET embedding = NULL`, no `upgrade` e no `downgrade`; `interacao.embedding` não é tocada. A geração preguiçosa ou o comando de pré-geração refazem os vetores. Localmente, o `entrypoint.sh` aplica a migration na subida; no banco da demo, o dono a aplica com `alembic upgrade head`, como já faz no deploy (README). | Coluna com o hash do texto que gerou o vetor, comparada a cada consulta; ou um `UPDATE` manual documentado. | Sem mudança de esquema e sem custo por consulta; uma regeneração única de 50 itens (1 chamada). O `downgrade` também zera porque o código anterior gera vetores só da pergunta e não deve herdar os de pergunta e resposta. |
+| D17. Tabela de paráfrases | Tabela nova `faq_parafrase`: `id` serial PK; `faq_item_id` integer NOT NULL, FK para `faq_item(id)` com `ON DELETE CASCADE`; `texto` text NOT NULL; `embedding` vector(1536) NULL; índice `ix_faq_parafrase_faq_item_id`. Modelo `FaqParafrase` em `app/models/faq_parafrase.py`, exportado em `app/models/__init__.py`, sem `relationship` no ORM. Migration `backend/alembic/versions/0003_parafrases_do_item.py` (`down_revision = "0002"`), só de esquema; o `downgrade` remove o índice e a tabela. | Uma coluna de vetores em `faq_item` (lista de vetores ou JSON), ou uma tabela genérica de vetores com o tipo do alvo. | `faq_item` não muda; a exclusão do item apaga as paráfrases no próprio banco, também quando quem apaga não passa pelo ORM (a restauração de F07); custa um `UNION ALL` na busca (D22). Sem `relationship`, nenhum carregamento preguiçoso aparece no código assíncrono. |
+| D18. Paráfrases no seed | `PARAFRASES_DO_SEED: dict[str, tuple[str, ...]]` em `backend/scripts/seed_faq.py`, com a pergunta do seed como chave e as 5 paráfrases do item como valor: as 2 primeiras são reformulações curtas com o vocabulário dos clientes, e as 3 últimas, mensagens longas que descrevem uma situação. O conteúdo é o do experimento de 2026-12-05 (`parafrases_por_item.json`, as mesmas paráfrases medidas no conjunto de calibração). A forma de `SEED` não muda. | Mudar a tupla de `SEED` para `(pergunta, resposta, paráfrases)`. | Quem já lê `SEED` (avaliação, testes, `prepare_state`) não muda; um teste confere que as chaves são as 50 perguntas do seed. |
+| D19. Seed com paráfrases | Base vazia: o seed cria as categorias, os itens e as paráfrases e imprime `Seed concluído: 50 perguntas em 6 categorias.` e `Paráfrases do seed: 250 acrescentadas.`. Base já populada: imprime `Base de FAQ já populada, pulando seed.` (como hoje) e depois acrescenta as paráfrases dos itens cujo par (pergunta, resposta) é igual, letra a letra, a um par do seed e que não têm nenhuma paráfrase, imprimindo `Paráfrases do seed: N acrescentadas.`. Paráfrases novas nascem sem vetor. | Uma migration de dados, ou um comando separado. | O `entrypoint.sh` já roda o seed a cada subida local, e no banco da demo o dono o roda depois das migrations (etapa 33 do plano); é idempotente. Exigir o par igual ao do seed evita dar a um item editado no painel paráfrases que descrevem o texto antigo. |
+| D20. Vetores pendentes | `VetorPendente(alvo: Literal["item", "parafrase"], id: int, texto: str)`. `vetores_pendentes(itens, parafrases)` devolve primeiro os itens sem vetor, por `id`, com `texto_do_item`, e depois as paráfrases sem vetor, por `id`, com `normalize_text(texto)`. `gravar_lote(repo, pendentes, vetores)` divide cada lote entre `save_embedding_batch` (itens) e `save_parafrase_embedding_batch` (paráfrases). `ensure_embeddings(itens, repo, *, incluir_parafrases=False)`: o `embedding` passa `True`, o `hybrid` mantém `False`. `gerar_embeddings` sempre inclui as paráfrases dos itens ativos, e o `M` dele conta itens com vetor mais paráfrases com vetor. Com o seed, 300 textos viram 3 lotes: o 1º com os 50 itens e as paráfrases 1 a 50, o 2º com as paráfrases 51 a 150 e o 3º com as 151 a 250. | Uma geração separada para as paráfrases, com lotes próprios. | Lotes cheios: 300 textos em 3 chamadas, como o PRD conta. Um lote misto faz dois commits, um por tabela; uma interrupção entre os dois deixa o lote pela metade, e a consulta seguinte gera o resto. |
+| D21. Repositório das paráfrases | `list_parafrases_without_embedding(faq_item_ids)` (ordenado por `id`), `count_parafrases_with_embedding(faq_item_ids)` e `save_parafrase_embedding_batch(pares)` (UPDATE por `id` em executemany e `commit()`, como `save_embedding_batch`). `update` apaga as paráfrases do item (`DELETE FROM faq_parafrase WHERE faq_item_id = :id`, na mesma transação) quando a pergunta ou a resposta muda, na mesma condição de D15. `delete` não muda: o `ON DELETE CASCADE` de D17 apaga as paráfrases. | `relationship` com `cascade="all, delete-orphan"` no ORM. | A regra fica no repositório, ao lado da de D15; a exclusão vale também fora do ORM. |
+| D22. Busca com paráfrases | `find_nearest_by_embedding(query_vector, candidate_ids)` mantém o nome e a assinatura: um `UNION ALL` das distâncias de cosseno de `faq_item` e de `faq_parafrase` para os candidatos, com `embedding IS NOT NULL`, ordenado pela distância, `LIMIT 1`, unido a `faq_item`. Só o `embedding` a chama: o `hybrid` calcula o cosseno em Python sobre os vetores dos itens. | Buscar o mais próximo de cada tabela em duas consultas e comparar em Python. | Uma consulta, com o cálculo no Postgres, como o PRD pede. |
+| D23. Camada de confirmação | `ConfirmingSimilarityService(primary, verifier, direct_answer_threshold)` em `similarity_service.py`: o primário já devolve `None` abaixo de `SIMILARITY_THRESHOLD`; com score de pelo menos `direct_answer_threshold`, devolve o item; abaixo, chama `verifier.verify(pergunta, match.pergunta, match.resposta)` e devolve o item com `True` ou `None` com `False`. Vale para `embedding` e `hybrid`; o `fuzzy` puro e o de fallback nunca a chamam. Montagem: `FallbackSimilarityService(ConfirmingSimilarityService(Embedding), fuzzy 0,72)` e o mesmo com `Hybrid`. `MatchResult` ganha `pergunta: str`. | A confirmação dentro de `EmbeddingSimilarityService`; ou fora do `FallbackSimilarityService`. | Uma camada que envolve qualquer busca semântica, sem mudar o cálculo do score. Dentro do fallback, uma `APIError` dos embeddings continua caindo no fuzzy, e as respostas do fuzzy nunca passam pela confirmação. |
+| D24. Verificador | `AnswerVerifier(client, modelo)` em `app/services/answer_verifier.py`, com as constantes `VERIFICATION_TIMEOUT_SECONDS = 5.0` (por chamada) e `VERIFICATION_MAX_TOKENS = 3`, e os prompts medidos no experimento como `PROMPT_SISTEMA` e `PROMPT_USUARIO` (texto na seção 5.8). Uma chamada `chat.completions.create(model, temperature=0, max_tokens=3, messages=[sistema, usuário], timeout=5.0)` com o cliente de D3 (sem novas tentativas). Resultado: `content.strip().upper() == "SIM"`; conteúdo nulo ou sem `choices` dá `False`. Em `openai.APIError`, registra `logger.warning("Falha na confirmação da resposta, respondendo não encontrei: %s", _motivo_da_falha(exc))` e devolve `False`. A pergunta enviada é a do visitante, sem normalizar. Fábrica `get_answer_verifier()` em `_deps.py` (`lru_cache`). | Interpretar respostas como "Sim, responde" (começa com SIM), como fazia o script do experimento. | O PRD conta qualquer resposta diferente de `SIM` como `NAO`; nas 86 chamadas do experimento, todas as respostas foram exatamente `SIM` ou `NAO`, então a regra estrita não muda nenhum resultado medido. `_motivo_da_falha` dá o tipo e o status sem a mensagem da API, que `str(exc)` contém (sonda s3). |
+| D25. Configuração | `direct_answer_threshold: float = 0.70` (`DIRECT_ANSWER_THRESHOLD`) e `verification_model: str = "gpt-4.1-mini"` (`VERIFICATION_MODEL`) em `Settings`. | Constantes no código. | O PRD nomeia as duas como variáveis; o README e o `.env.example` as documentam. |
+| D26. Dublê da confirmação | O dublê de D8 ganha `POST /v1/chat/completions`, que devolve uma `chat.completion` com o conteúdo configurado. Opções novas: `--confirm-answer` (padrão `SIM`), `--confirm-fail-status` (padrão `0`, nunca falha; com outro valor, toda confirmação falha com esse status), `--confirm-fail-code`, `--confirm-delay` (segundos de espera antes de responder) e `--similares <arquivo>` (lista JSON de `{texto, alvo, cosseno}`: para um `texto` listado, o vetor devolvido é `c·u(alvo) + √(1−c²)·w`, com `u(alvo)` o vetor de hash do alvo e `w` o vetor de hash do texto tornado ortogonal a `u(alvo)` e normalizado, de modo que o cosseno com o alvo é exatamente `c`). `--fail-from-call` e as opções de falha de D8 valem só para os embeddings. Cada linha do log ganha `"endpoint": "embeddings"` ou `"chat/completions"`, e `n` conta por endpoint. `requests()` devolve só as linhas de embeddings, como hoje, e `confirmations()` devolve as da confirmação. Arquivo `backend/tests/fakes/similares_confirmacao.json` com três textos, todos com o alvo `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`: `quanto tempo leva pra entregar` (0,62), `em quanto tempo o pedido chega` (0,75) e `o pedido demora a chegar` (0,50). | Mockar o cliente da OpenAI dentro do processo. | Os vetores de hash não têm semântica: sem `--similares`, nenhum texto diferente cai na faixa de 0,55 a 0,70. O mesmo dublê serve aos testes e ao contrato, sem dependência nova. |
+| D27. Conjunto de calibração | `backend/scripts/similarity_calibration_dataset.json`, igual ao `dev_set.json` do experimento: 64 casos no formato do gabarito, 48 `parafrase` (8 por categoria) e 16 `sem_match`, escritos por um agente sem acesso às paráfrases dos itens. Versionado só como registro do que escolheu os limiares; nenhum teste mede metas com ele. | Não versionar. | A escolha de 0,55 e 0,70 fica reproduzível; e a originalidade da terceira rodada (D13) pode ser conferida contra ele. |
+| D28. Protocolo da terceira rodada | Um agente de contexto novo escreve `similarity_holdout_v3_dataset.json` a partir de uma lista dos 50 itens (pergunta, resposta e categoria), sem acesso às paráfrases, ao conjunto de calibração nem às rodadas anteriores, seguindo as regras de D13 e da seção 6.2. Um segundo agente de contexto novo confere cada caso: numa `parafrase`, se a resposta do item esperado responde a pergunta; numa `sem_match`, se nenhum item responde. Caso reprovado volta ao primeiro agente, que o reescreve, até a revisão aprovar os 30. O registro `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` tem uma tabela `caso \| tipo \| veredito` com os 30 casos na ordem do arquivo, sem o texto das perguntas, e o veredito final é `responde` em toda `parafrase` e `nenhum item responde` em toda `sem_match`. Os dois arquivos entram num commit anterior à primeira medição. Quem implementa a busca não lê as perguntas antes da medição: os testes do conjunto imprimem só contagens. | O mesmo agente escreve e revisa; ou quem implementa escreve. | Ataca o erro da segunda rodada (4 casos com item esperado que não responde a pergunta) e mantém o conjunto inédito para quem ajustou a busca (Regra 2). |
+| D29. Estados do contrato | Os estados `seed-50-*` incluem as 250 paráfrases do seed; em `seed-50-com-vetor`, o vetor de cada paráfrase é `vetor_para(normalize_text(texto))`, o mesmo que o dublê devolve para o texto. Estados novos: `base-vazia` (migrada até a cabeça, sem categorias, itens nem paráfrases) e `base-sem-parafrases` (os 50 itens do seed sem nenhuma paráfrase, com a resposta de "Qual o prazo de entrega?" trocada por "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."). | Estados sem paráfrases. | Os itens do contrato exercitam a base que a demo vai ter; `base-sem-parafrases` reproduz a demo atual (populada antes desta feature) com um item editado. |
 
 **Changes from the previous version**
 
-Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `be2b729`. Entradas que mudaram: a revisão do PRD no commit `edd13cd` (vetor do item com pergunta e resposta, invalidação pela resposta, segunda rodada do conjunto inédito) e o arquivo da segunda rodada, versionado no commit `c178859`.
+Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `7ed855d` (os mesmos de `647c2c8`, onde esta regeneração começou). Entradas que mudaram: a revisão do PRD no commit `860537e` (paráfrases por item, confirmação na faixa intermediária, conjunto de calibração e terceira rodada do conjunto inédito), as regras do projeto no commit `647c2c8` e três decisões do dono em 2026-12-05: só os itens do seed têm paráfrases; a falha da confirmação responde "não encontrei", sem `fuzzy`; e a terceira rodada é escrita por um agente e revisada por outro. A versão de antes desta (commit `be2b729`) está registrada na tabela de mudanças do commit `7ed855d`.
 
 | Escolha | Antes | Agora | Entrada que mudou |
 |---|---|---|---|
-| Texto do vetor do item (D14, nova) | pergunta normalizada | pergunta seguida da resposta, normalizadas, por `texto_do_item` | PRD §6 F01, "Texto do vetor do item" |
-| Invalidação na edição (D15, nova) | só a mudança da pergunta zerava o vetor (código anterior à F01) | a mudança da pergunta ou da resposta zera | PRD §6 F01: "Mudar a pergunta ou a resposta de um item invalida o vetor dele" |
-| Vetores já gravados (D16, nova) | sem migration | migration `0002` zera os vetores | a regra do PRD, porque os vetores já gravados vieram só da pergunta (sonda `q4`) |
-| Originalidade (D13) | contra o gabarito e os 9 de 04/12 | também contra os 30 da primeira rodada | PRD §6 F01 e §9 (segunda rodada) |
-| Conjunto de CLI-EVAL-02, REPO-HOLDOUT-01 a 03 e *Provides* | `similarity_holdout_dataset.json` | `similarity_holdout_v2_dataset.json`; o da primeira rodada vira entrada de comparação em REPO-HOLDOUT-02 | PRD §6 F01 e §9 |
-| Cenário de API-BATCH-01, 03 e 04 | pergunta "Qual o prazo de entrega?" | pergunta "Qual o prazo de entrega? O prazo padrão é de 5 a 10 dias úteis, dependendo da sua região.", e as entradas esperadas no dublê passam a ser o texto do item | com o vetor de pergunta e resposta, o dublê (vetores iguais só para textos iguais) não casa mais a pergunta curta com o item: sonda `q2`, score 0,0497 |
-| Entradas em CLI-PREGEN-01 e 05; estado `seed-50-com-vetor` | perguntas normalizadas | pergunta seguida da resposta, normalizadas | PRD §6 F01 |
-| Itens e estados novos | — | API-INVALIDATE-01 a 03 e CLI-MIGRATE-01; estados `base-0001-com-vetor` e `sessao-admin`; `COOKIE_SECURE=false` nos itens de admin | critério novo do PRD §9 sobre o vetor do item e a invalidação |
-| Plano | 4 etapas, e a do dono só com as rodadas | 5 etapas: Stage 4 nova (vetor de pergunta e resposta); a do dono (Stage 5) ganha o passo da demo publicada | PRD revisado; o passo da demo corrige uma lacuna da versão anterior, em que E2E-DEMO-01 era do dono sem passo na etapa do dono |
-| Assumptions 13 e 16 | rodada de `similarity_holdout_dataset.json`; riscos de margem do vetor só da pergunta | segunda rodada; riscos de margem do vetor de pergunta e resposta | PRD §6 F01 e o experimento de calibração |
+| Score do item com `embedding` (D22, nova) | cosseno com o vetor do item | maior cosseno entre o vetor do item e os das paráfrases dele | PRD §6 F01, "Paráfrases por item" |
+| Resposta na faixa de 0,55 a 0,70 (D23 a D26, novas) | respondida direto | respondida só com o `SIM` da confirmação; a falha da confirmação dá "não encontrei" | PRD §6 F01, "Confirmação na faixa intermediária"; decisão do dono sobre a falha |
+| Banco (D17, nova) | sem mudança de esquema | tabela `faq_parafrase` e migration `0003`; a cabeça do Alembic passa a ser `0003` (CLI-MIGRATE-01) | PRD §6 F01, "Paráfrases por item" |
+| Seed (D18, D19, novas) | só categorias e itens | também as 250 paráfrases, e o preenchimento das paráfrases numa base já populada | PRD §6 F01 e a decisão do dono (só o seed tem paráfrases); a demo já está populada |
+| Geração pendente e pré-geração (D20, nova) | 50 textos dos itens em 1 chamada | 300 textos (itens e paráfrases) em 3 chamadas; mensagens do comando com 300; contagens de API-BATCH-01, 03 e 04, API-FALLBACK-04 e CLI-PREGEN-01 a 05 | PRD §6 F01, "Geração em lote" e "Comando de pré-geração"; PRD §9 |
+| Edição e exclusão (D21, nova) | a edição zerava só o vetor | a edição da pergunta ou da resposta também apaga as paráfrases (API-INVALIDATE-01 e 03); itens novos API-INVALIDATE-04 (categoria e estado ativo mantêm vetor e paráfrases) e 05 (excluir apaga as paráfrases) | PRD §6 F01 e §9 |
+| Originalidade (D13) | contra o gabarito, os 9 de 04/12 e os 30 da primeira rodada | na terceira rodada, contra os 60 das duas primeiras, os 64 da calibração e as 250 paráfrases | PRD §6 F01 e §9 (terceira rodada) |
+| Conjunto de CLI-EVAL-02, REPO-HOLDOUT-01 a 03 e *Provides* | `similarity_holdout_v2_dataset.json` | `similarity_holdout_v3_dataset.json`; o da segunda rodada vira entrada de comparação em REPO-HOLDOUT-02 | PRD §6 F01 e §9 |
+| Configuração de CLI-EVAL-01 e 02 | `SIMILARITY_BACKEND` e `SIMILARITY_THRESHOLD` | também `DIRECT_ANSWER_THRESHOLD=0.70`; a chave precisa de acesso ao modelo da confirmação | PRD §9 e §6 F01, "Chave de API" |
+| Dublê (D26, nova) | só `/v1/embeddings` | também `/v1/chat/completions`, `--similares` e o campo `endpoint` no log; "o log do dublê" nos itens continua querendo dizer as linhas de embeddings | cenários da confirmação, que precisam de scores na faixa |
+| `REPO-DOCS-01` | uma variável nova | três variáveis novas | PRD §6 F01, "Documentação" |
+| `E2E-DEMO-01` | itens sem vetor | itens e paráfrases sem vetor | PRD §6 F01 |
+| Itens e estados novos | — | API-PARAFRASE-01 e 02, API-CONFIRM-01 a 08, CLI-SEED-01 a 03, REPO-PARAFRASES-01, REPO-CALIB-01 e REPO-HOLDOUT-04; estados `base-vazia` e `base-sem-parafrases` (D29) | critérios novos do PRD §9 e o protocolo da terceira rodada |
+| Plano | 5 etapas, 20 passos | 8 etapas, 33 passos: as Stages 1 a 4 (já implementadas) ficam; entram as Stages 5 (paráfrases), 6 (confirmação) e 7 (conjuntos e documentação), e a do dono passa a ser a Stage 8 | PRD revisado; as etapas já implementadas ficam como estão (Step 1.7), o que passa da escala de 4 a 5 etapas da skill (Assumption 36) |
+| Assumptions 13, 14, 16, 21 e 22 | segunda rodada; custo só de embeddings; riscos do vetor de pergunta e resposta; migration `0002` na demo | terceira rodada; custo da confirmação; riscos das faixas de 0,55 e 0,70; migrations `0002` e `0003` e o seed na demo | PRD §6 F01 e o experimento (b) |
 
 **Baseline probes**
+
+As duas primeiras tabelas de sondas abaixo são das versões anteriores e ficam como registro. Na terceira regeneração, as afirmações que mudaram (contagens de lote, mensagens do comando, cabeça do Alembic, edição, conjunto medido e confirmação) têm linha própria na tabela *Baseline probes da terceira regeneração*, no fim desta seção, e é ela que vale para essas afirmações. As precondições das tabelas anteriores que esta versão não muda continuam valendo: o SDK lê `OPENAI_BASE_URL` (P1), o fallback a 0,72 sobre os 9 casos de 04/12 (P4), o pgvector grava vetores de 1.536 dimensões, o texto do item vem da pergunta seguida da resposta (q1, q2) e o login por OTP com `COOKIE_SECURE=false` dá a sessão de admin (q3).
 
 Esta tabela é da versão anterior: rodou sobre o código anterior à implementação da F01. Na regeneração, as linhas da precondição de API-BATCH-01, de CLI-EVAL-01, de CLI-EVAL-02 e de E2E-DEMO-01 foram substituídas pelas da tabela *Baseline probes da regeneração*, mais abaixo; as demais continuam valendo para itens sem mudança.
 
@@ -763,9 +803,383 @@ finally:
         STUB.stop()
 ```
 
+**Baseline probes da terceira regeneração**
+
+As linhas abaixo rodaram em 2026-12-05 sobre o código da branch `feat/F01-integracao` no commit `647c2c8` (o backend é o do commit `7ed855d`, com as Stages 1 a 4 implementadas), a partir da raiz do repositório, com o Python 3.11 de `backend/.venv` (dependências de `backend/requirements.txt`), diretório de trabalho `backend/` e sem `.env`. Nenhuma linha chama a OpenAI: o modo `s3` fala com um servidor HTTP local numa thread, que imita `/v1/chat/completions`, e o `s2` usa um gerador falso. O modo `s4` usa um Postgres descartável (`pgvector/pgvector:pg16`) em `127.0.0.1:55436`, criado pela própria linha e parado no fim (`--rm` o apaga); o `grep -v` do comando só tira da saída o ruído de encerramento do asyncpg ("Event loop is closed") quando o `TestClient` fecha. O modo `s5` lê duas cópias não versionadas, colocadas na raiz do repositório, dos arquivos do experimento de 2026-12-05: `probe_f01_parafrases.json` (o `parafrases_por_item.json` do experimento, que a etapa 20 versiona como `PARAFRASES_DO_SEED`) e `probe_f01_calibracao.json` (o `dev_set.json`, que a etapa 29 versiona como `similarity_calibration_dataset.json`); ele imprime só contagens, e nenhuma pergunta de conjunto inédito aparece na saída. Os comandos com `|` no próprio texto (S4, C1, C2 e C3) estão em blocos logo abaixo da tabela.
+
+| Item | Claim | Command | Observed (copied) | Verdict |
+|------|-------|---------|-------------------|---------|
+| API-CONFIRM-01 a 08 | Precondição: as três perguntas dos cenários da faixa, normalizadas, não são texto de item nem pergunta do seed, cabem no limite de 1.000 caracteres, e o texto do item alvo é o de "Qual o prazo de entrega?" com a resposta do seed | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s1` | `texto_do_item do alvo: 'qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao'` / `normalize_text('Quanto tempo leva pra entregar?') = 'quanto tempo leva pra entregar' \| igual a texto de item: False \| igual a pergunta do seed: False \| tamanho: 31` / `normalize_text('Em quanto tempo o pedido chega?') = 'em quanto tempo o pedido chega' \| igual a texto de item: False \| igual a pergunta do seed: False \| tamanho: 31` / `normalize_text('O pedido demora a chegar?') = 'o pedido demora a chegar' \| igual a texto de item: False \| igual a pergunta do seed: False \| tamanho: 25` | holds |
+| API-CONFIRM-01, 02, 03, 06, 08 | Com score de 0,62 (entre 0,55 e 0,70), o chat consulta um modelo de linguagem antes de responder, e sem o `SIM` (ou com a falha da consulta) responde "não encontrei" | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s2` | `busca atual com score 0,62: (31, 0.62)` / `chamadas ao gerador (pergunta): 1 \| o serviço atual não tem cliente de modelo de linguagem` | changed-by-feature (`ConfirmingSimilarityService` e `AnswerVerifier`, D23 e D24) |
+| API-CONFIRM-01 a 03, 06, 08 | Precondição: o SDK 1.58.1, com o cliente de D3, envia a confirmação a `<OPENAI_BASE_URL>/chat/completions` com o modelo, a temperatura, o `max_tokens` e os papéis pedidos, e lê o conteúdo da resposta | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s3` | `openai: 1.58.1` / `caminho: /v1/chat/completions \| model: gpt-4.1-mini \| temperature: 0 \| max_tokens: 3 \| papéis: ['system', 'user']` / `conteúdo lido pelo SDK: 'SIM'` | holds |
+| API-CONFIRM-06 | Precondição: um 429 na confirmação (e um 404 de modelo sem acesso) vira `openai.APIError` depois de uma única requisição, e `_motivo_da_falha` dá o tipo e o status sem a mensagem da API, que `str(exc)` contém | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s3` | `HTTP 429: RateLimitError \| é APIError: True \| _motivo_da_falha: RateLimitError (HTTP 429) \| str(exc) contém a mensagem da API: True \| requisições: 1` / `HTTP 404: NotFoundError \| é APIError: True \| _motivo_da_falha: NotFoundError (HTTP 404) \| str(exc) contém a mensagem da API: True \| requisições: 1` | holds (D24 registra `_motivo_da_falha(exc)`, nunca `str(exc)`) |
+| API-CONFIRM-06 | Precondição: o SDK não registra nada em WARNING ou acima nessas falhas, então a mensagem da API não chega ao log por ele | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s3` | `registros de log em WARNING ou acima durante as duas falhas: 0 \| contêm a mensagem da API: False` | holds |
+| API-CONFIRM-08 | Precondição: um `timeout` por chamada menor que a espera do servidor vira `APITimeoutError` (subclasse de `APIError`) no tempo do timeout, com uma requisição | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s3` | `atraso de 3 s com timeout=0.5: APITimeoutError \| é APIError: True \| _motivo_da_falha: APITimeoutError \| requisições: 1 \| duração: 0.5 s` | holds |
+| API-CONFIRM-01 a 08 | O dublê atende `POST /v1/chat/completions` | C1 (abaixo) | `POST /v1/chat/completions no dublê: 404 not_found` / `linhas do log: 0` | changed-by-feature (D26) |
+| REPO-PARAFRASES-01, CLI-SEED-01 a 03, API-PARAFRASE-01 | Precondição: as paráfrases que a etapa 20 versiona são 5 por item, com as 50 perguntas do seed como chaves, 250 distintas depois de `normalize_text`, nenhuma igual a uma pergunta ou a um texto de item | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s5` | `itens com paráfrases: 50 \| chaves iguais às perguntas do seed: True \| paráfrases por item: [5]` / `paráfrases: 250 \| distintas depois de normalize_text: 250` / `iguais a pergunta do seed: 0 \| iguais a texto de item: 0` | holds |
+| REPO-PARAFRASES-01 | Precondição: as 2 primeiras paráfrases de cada item têm até 12 palavras, e as 3 últimas, pelo menos 14 | C3 (abaixo) | `itens: 50 \| paráfrases por item: [5]` / `palavras nas 2 primeiras, máximo: 12 \| nas 3 últimas, mínimo: 14` | holds |
+| REPO-CALIB-01, REPO-HOLDOUT-02 | Precondição: nenhuma pergunta dos conjuntos já versionados é igual a uma paráfrase ou a uma pergunta da calibração, e a calibração tem 64 perguntas distintas, nenhuma igual a uma paráfrase | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s5` | `similarity_eval_dataset.json (21): iguais a paráfrase 0 \| iguais a pergunta da calibração 0` / `similarity_demo_0412_dataset.json (9): iguais a paráfrase 0 \| iguais a pergunta da calibração 0` / `similarity_holdout_dataset.json (30): iguais a paráfrase 0 \| iguais a pergunta da calibração 0` / `similarity_holdout_v2_dataset.json (30): iguais a paráfrase 0 \| iguais a pergunta da calibração 0` / `calibração: 64 \| distintas: 64 \| iguais a paráfrase: 0` | holds (o arquivo da terceira rodada ainda não existe: ele é escrito na etapa 30 e conferido pelos testes de D13) |
+| REPO-CALIB-01 | Precondição: a calibração tem 48 `parafrase`, 8 por categoria, com a pergunta esperada no seed, e 16 `sem_match` com a esperada nula, só com as 3 chaves do formato | C2 (abaixo) | `casos: 64 \| tipos: {'parafrase': 48, 'sem_match': 16} \| só as 3 chaves: True` / `esperadas do seed: 48 \| sem_match com esperada nula: 16` / `paráfrases por categoria: {'Conta': 8, 'Conta Premium': 8, 'Entrega': 8, 'Pagamentos': 8, 'Segurança e Privacidade': 8, 'Suporte Técnico': 8}` | holds |
+| REPO-CALIB-01, REPO-HOLDOUT-01 a 04 | Os arquivos de calibração, da terceira rodada e da revisão dos rótulos estão versionados | `ls docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md backend/scripts/similarity_calibration_dataset.json backend/scripts/similarity_holdout_v3_dataset.json` | `ls: cannot access 'docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md': No such file or directory` / `ls: cannot access 'backend/scripts/similarity_calibration_dataset.json': No such file or directory` / `ls: cannot access 'backend/scripts/similarity_holdout_v3_dataset.json': No such file or directory` | changed-by-feature (D27 e D28) |
+| API-PARAFRASE-01, API-CONFIRM-01 a 08 | Precondição: "quero criar um perfil no site" é paráfrase de um único item, "Como eu cadastro uma conta nova?", e nenhuma pergunta de cenário da faixa é paráfrase | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s5` | `cenários da faixa iguais a paráfrase: 0` / `paráfrase do cenário 'quero criar um perfil no site': item 'Como eu cadastro uma conta nova?' \| ocorrências entre as 250: 1` | holds |
+| API-PARAFRASE-01 | Precondição: para vetores idênticos de 1.536 dimensões, o pgvector dá 1 − distância igual a 1,0, que arredondado a 6 casas é `1.0` | S4 (abaixo) | `vetor idêntico: item 'Como eu cadastro uma conta nova?' \| 1 - distância = 1.0 \| arredondado a 6 casas: 1.0` | holds |
+| API-PARAFRASE-01, CLI-MIGRATE-01, CLI-SEED-01 a 03, API-INVALIDATE-01, 03 e 05 | A cabeça do Alembic é a migration que cria `faq_parafrase`, e os estados do contrato têm paráfrases | S4 (abaixo) | `alembic heads: 0002 (head)` / `prepare_state: Seed concluído: 50 perguntas em 6 categorias.` / `seed-50-com-vetor: 50 itens ativos, 50 com embedding` | changed-by-feature (D17, D19 e D29; sem a tabela, a busca não vê paráfrase, e a edição e a exclusão não têm paráfrase a apagar) |
+| API-INVALIDATE-04 | Precondição: mudar só a categoria e o estado ativo mantém o vetor do item | S4 (abaixo) | `otp/verify: 200 \| cookie session: True` / `PUT só com categoria e ativo novos: 200 \| categoria: True \| ativo: False \| mesmo embedding de antes: True` | holds (a parte das paráfrases é changed-by-feature, pela linha acima) |
+| API-INVALIDATE-05 | Precondição: `DELETE /api/faq/{id}` responde 200 com `{"deleted": true}` e apaga a linha do item | S4 (abaixo) | `DELETE: 200 {'deleted': True} \| linha ainda existe: False` | holds (as paráfrases saem pelo `ON DELETE CASCADE` de D17) |
+| API-BATCH-01, 03 e 04, CLI-PREGEN-01 e 05, API-FALLBACK-04 | Hoje a geração pendente e o comando enviam só os textos dos itens, 50 numa chamada, e o comando imprime `50 embeddings gerados, 0 já existiam` (os dois testes fixam isso) | `cd backend && .venv/Scripts/python -m pytest tests/test_gerar_embeddings.py tests/test_similarity_service.py -q -k "primeira_execucao_gera_todos or 50_pendentes_um_lote" -p no:warnings` | `2 passed, 43 deselected in 0.61s` | changed-by-feature (D20: 300 textos em 3 chamadas; os dois testes mudam junto) |
+| CLI-EVAL-01 | Com paráfrases, confirmação, `embedding`, 0,55, 0,70 e a OpenAI real, o gabarito dá 21/21 | `cd backend && SIMILARITY_BACKEND=embedding SIMILARITY_THRESHOLD=0.55 DIRECT_ANSWER_THRESHOLD=0.70 python -m scripts.eval_similarity` | não executado | unprobed (exige a API paga e a implementação das Stages 5 e 6). Evidência registrada: experimento (b) de 2026-12-05 (UTC), com a chave do dono, os mesmos 250 textos de paráfrase, o mesmo prompt e o mesmo modelo, cosseno em Python, faixa de 0,55 a 0,70: gabarito `20/0/0 \| 0/1` (certas/erradas/sem resposta \| fora da base respondidas), isto é, 21/21; 9 de 04/12 `7/0/0 \| 0/2`; calibração `47/1/0 \| 0/16` |
+| CLI-EVAL-02 | Com a OpenAI real, o conjunto da terceira rodada atinge as metas | `cd backend && SIMILARITY_BACKEND=embedding SIMILARITY_THRESHOLD=0.55 DIRECT_ANSWER_THRESHOLD=0.70 python -m scripts.eval_similarity --dataset backend/scripts/similarity_holdout_v3_dataset.json` | não executado | unprobed (o arquivo ainda não existe; a medição exige a API paga, e a Regra 2 proíbe rodar o conjunto antes da medição registrada da etapa 32) |
+| E2E-DEMO-01 | Na demo publicada, com paráfrases e confirmação, a primeira consulta depois de zerar os vetores responde em até 5 s com o item do prazo | não há comando local: a medição é feita no navegador contra a demo publicada | não executado | unprobed (exige a demo publicada e a API paga). Evidência: no experimento (b), "Quanto tempo demora pra chegar meu produto?" está entre os 9 casos de 04/12, todos corretos; a confirmação teve mediana de 571 ms, p90 de 750 ms e máximo de 2.663 ms por chamada. Não há medição de tempo das 3 chamadas de lote de 100 textos: a margem dos 5 s é um risco (Assumption 32) |
+
+**S4** (a partir da raiz do repositório):
+```bash
+docker run -d --rm --name faq-probe-pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=faq_chatbot -p 127.0.0.1:55436:5432 pgvector/pgvector:pg16 >/dev/null && cd backend && DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:55436/faq_chatbot PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v3.py s4 2>&1 | grep -v "^  \|^Traceback\|RuntimeError\|RuntimeWarning\|Exception terminating\|^    \|AttributeError\|During handling\|^$"; docker stop faq-probe-pg
+```
+
+**C1** (a partir da raiz do repositório):
+```bash
+cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python -c "
+import json, urllib.request, urllib.error, tempfile, os
+from tests.fakes.openai_embeddings_stub import start_stub
+s = start_stub(os.path.join(tempfile.mkdtemp(), 'log.jsonl'))
+req = urllib.request.Request(s.base_url + '/chat/completions', data=json.dumps({'model': 'gpt-4.1-mini', 'messages': [{'role': 'user', 'content': 'u'}]}).encode(), headers={'Content-Type': 'application/json'})
+try:
+    urllib.request.urlopen(req); print('status: 200')
+except urllib.error.HTTPError as e:
+    print('POST /v1/chat/completions no dublê:', e.code, json.loads(e.read())['error']['code'])
+print('linhas do log:', len(s.requests()))
+s.stop()
+"
+```
+
+**C2** (a partir da raiz do repositório; lê a cópia da calibração descrita acima):
+```bash
+cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python -c "
+import json, collections
+from scripts.seed_faq import SEED
+cat = {p: nome for _s, nome, ps in SEED for p, _r in ps}
+c = json.load(open('../probe_f01_calibracao.json', encoding='utf-8'))
+print('casos:', len(c), '| tipos:', dict(collections.Counter(x['tipo'] for x in c)), '| só as 3 chaves:', all(set(x) == {'pergunta', 'faq_pergunta_esperada', 'tipo'} for x in c))
+print('esperadas do seed:', sum(x['faq_pergunta_esperada'] in cat for x in c if x['tipo'] == 'parafrase'), '| sem_match com esperada nula:', sum(x['faq_pergunta_esperada'] is None for x in c if x['tipo'] == 'sem_match'))
+print('paráfrases por categoria:', dict(sorted(collections.Counter(cat[x['faq_pergunta_esperada']] for x in c if x['tipo'] == 'parafrase').items())))
+"
+```
+
+**C3** (a partir da raiz do repositório; lê a cópia das paráfrases descrita acima):
+```bash
+cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python -c "
+import json
+p = json.load(open('../probe_f01_parafrases.json', encoding='utf-8'))
+w = [[len(x.split()) for x in vs] for vs in p.values()]
+print('itens:', len(w), '| paráfrases por item:', sorted({len(a) for a in w}))
+print('palavras nas 2 primeiras, máximo:', max(max(a[:2]) for a in w), '| nas 3 últimas, mínimo:', min(min(a[2:]) for a in w))
+"
+```
+
+`probe_f01_v3.py` (colocado na raiz do repositório e executado de `backend/`; não é versionado):
+
+```python
+"""Sondas de linha de base da regeneração da F01 (paráfrases por item e confirmação na faixa intermediária).
+
+Uso, a partir da raiz do repositório:  cd backend && python ../probe_f01_v3.py <modo>
+Modos sem banco: s1 (valores literais dos cenários), s2 (busca atual na faixa), s3 (SDK da OpenAI na confirmação),
+s5 (cruzamento das paráfrases e do conjunto de calibração com os conjuntos versionados; só contagens).
+Modo com banco (DATABASE_URL apontando para um Postgres descartável em 127.0.0.1:55436): s4 (edição, exclusão,
+cabeça do Alembic e precisão do pgvector com vetores idênticos).
+Nenhum modo chama a OpenAI: o s3 fala com um servidor HTTP local numa thread, e o s2 usa um gerador falso.
+Nenhum modo imprime pergunta de conjunto inédito.
+"""
+
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+MODE = sys.argv[1] if len(sys.argv) > 1 else "s1"
+COM_BANCO = MODE == "s4"
+
+if COM_BANCO:
+    assert "127.0.0.1:55436" in os.environ.get("DATABASE_URL", ""), "aponte DATABASE_URL para o Postgres descartável"
+else:
+    os.environ["DATABASE_URL"] = "postgresql+asyncpg://probe:probe@127.0.0.1:1/probe"
+os.environ["OPENAI_API_KEY"] = "sk-test-stub"
+os.environ["SIMILARITY_BACKEND"] = "embedding" if MODE == "s2" else "fuzzy"
+os.environ["SIMILARITY_THRESHOLD"] = "0.55"
+for nome in ("OPENAI_MODEL", "FALLBACK_SIMILARITY_THRESHOLD", "DEMO_MODE", "SMTP_HOST", "ADMIN_EMAIL", "OPENAI_BASE_URL"):
+    os.environ.pop(nome, None)
+os.environ["COOKIE_SECURE"] = "false"
+sys.path.insert(0, os.getcwd())
+
+from app.services.similarity_service import normalize_text, texto_do_item  # noqa: E402
+from scripts.seed_faq import SEED  # noqa: E402
+
+P = "Qual o prazo de entrega?"
+CENARIOS_FAIXA = ["Quanto tempo leva pra entregar?", "Em quanto tempo o pedido chega?", "O pedido demora a chegar?"]
+PARAFRASE_CENARIO = "quero criar um perfil no site"
+ADMIN = "admin@example.com"
+
+
+def pares_do_seed() -> list[tuple[str, str, str]]:
+    return [(nome, p, r) for _slug, nome, perguntas in SEED for p, r in perguntas]
+
+
+def s1() -> None:
+    resposta = next(r for _c, p, r in pares_do_seed() if p == P)
+    print("texto_do_item do alvo:", repr(texto_do_item(P, resposta)))
+    textos_itens = {texto_do_item(p, r) for _c, p, r in pares_do_seed()}
+    perguntas_itens = {normalize_text(p) for _c, p, _r in pares_do_seed()}
+    for q in CENARIOS_FAIXA:
+        n = normalize_text(q)
+        print(f"normalize_text({q!r}) = {n!r} | igual a texto de item: {n in textos_itens} | igual a pergunta do seed: {n in perguntas_itens} | tamanho: {len(q)}")
+
+
+def s2() -> None:
+    from app.services.similarity_service import EmbeddingSimilarityService
+
+    cat = SimpleNamespace(nome="Entrega")
+    item = SimpleNamespace(id=31, categoria_id=4, categoria=cat, pergunta=P, resposta="R", embedding=[1.0] + [0.0] * 1535)
+
+    class GeradorFalso:
+        chamadas = 0
+
+        async def generate(self, textos):
+            GeradorFalso.chamadas += 1
+            return SimpleNamespace(vetores=([1.0] + [0.0] * 1535,))
+
+        async def iter_batches(self, textos):  # nenhum pendente: não é chamado
+            if False:
+                yield None
+
+    class RepoFalso:
+        async def list_all(self, only_active=True):
+            return [item]
+
+        async def find_nearest_by_embedding(self, vetor, ids):
+            return item, 0.38  # score 0,62: na faixa de 0,55 a 0,70
+
+    match = asyncio.run(EmbeddingSimilarityService(GeradorFalso()).find_best_match("Quanto tempo leva pra entregar?", RepoFalso()))
+    print("busca atual com score 0,62:", None if match is None else (match.faq_item_id, round(match.score, 4)))
+    print("chamadas ao gerador (pergunta):", GeradorFalso.chamadas, "| o serviço atual não tem cliente de modelo de linguagem")
+
+
+class _Servidor:
+    """Servidor HTTP local, numa thread, que imita /v1/chat/completions e registra cada requisição."""
+
+    def __init__(self, status: int = 200, conteudo: str = "SIM", atraso: float = 0.0, code: str = "") -> None:
+        self.requisicoes: list[dict] = []
+        dono = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                return
+
+            def do_POST(self):
+                corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                dono.requisicoes.append({"path": self.path, "corpo": corpo})
+                if atraso:
+                    time.sleep(atraso)
+                if status == 200:
+                    dados = {
+                        "id": "chatcmpl-stub", "object": "chat.completion", "created": 0, "model": corpo.get("model"),
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": conteudo}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    }
+                else:
+                    dados = {"error": {"message": "simulated failure", "type": "insufficient_quota", "code": code}}
+                bruto = json.dumps(dados).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(bruto)))
+                    self.end_headers()
+                    self.wfile.write(bruto)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}/v1"
+
+    def parar(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def s3() -> None:
+    import openai
+    from openai import AsyncOpenAI
+
+    from app.services.similarity_service import _motivo_da_falha
+
+    print("openai:", openai.__version__)
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+
+    async def chamar(srv: _Servidor, timeout: float = 5.0):
+        os.environ["OPENAI_BASE_URL"] = srv.base_url
+        cliente = AsyncOpenAI(api_key="sk-test-stub", timeout=10.0, max_retries=0)
+        return await cliente.chat.completions.create(
+            model="gpt-4.1-mini", temperature=0, max_tokens=3, messages=msgs, timeout=timeout
+        )
+
+    srv = _Servidor(conteudo="SIM")
+    r = asyncio.run(chamar(srv))
+    corpo = srv.requisicoes[0]["corpo"]
+    print("caminho:", srv.requisicoes[0]["path"], "| model:", corpo.get("model"), "| temperature:", corpo.get("temperature"), "| max_tokens:", corpo.get("max_tokens"), "| papéis:", [m["role"] for m in corpo["messages"]])
+    print("conteúdo lido pelo SDK:", repr(r.choices[0].message.content))
+    srv.parar()
+
+    import io
+    import logging
+
+    registros = io.StringIO()
+    logging.basicConfig(stream=registros, level=logging.WARNING, force=True)
+    for status, code in ((429, "api_key_spend_limit_exceeded"), (404, "model_not_found")):
+        srv = _Servidor(status=status, code=code)
+        try:
+            asyncio.run(chamar(srv))
+        except openai.APIError as exc:
+            print(f"HTTP {status}: {type(exc).__name__} | é APIError: True | _motivo_da_falha: {_motivo_da_falha(exc)} | str(exc) contém a mensagem da API: {'simulated failure' in str(exc)} | requisições: {len(srv.requisicoes)}")
+        srv.parar()
+    print("registros de log em WARNING ou acima durante as duas falhas:", len(registros.getvalue().splitlines()), "| contêm a mensagem da API:", "simulated failure" in registros.getvalue())
+
+    srv = _Servidor(atraso=3.0)
+    inicio = time.perf_counter()
+    try:
+        asyncio.run(chamar(srv, timeout=0.5))
+    except openai.APIError as exc:
+        print(f"atraso de 3 s com timeout=0.5: {type(exc).__name__} | é APIError: True | _motivo_da_falha: {_motivo_da_falha(exc)} | requisições: {len(srv.requisicoes)} | duração: {time.perf_counter() - inicio:.1f} s")
+    srv.parar()
+
+
+def s5() -> None:
+    def ler(nome: str) -> list[dict]:
+        return json.load(open(nome, encoding="utf-8"))
+
+    parafrases = json.load(open("../probe_f01_parafrases.json", encoding="utf-8"))
+    calib = ler("../probe_f01_calibracao.json")
+    perguntas_seed = [p for _c, p, _r in pares_do_seed()]
+    print("itens com paráfrases:", len(parafrases), "| chaves iguais às perguntas do seed:", set(parafrases) == set(perguntas_seed), "| paráfrases por item:", sorted({len(v) for v in parafrases.values()}))
+    todas = [normalize_text(t) for v in parafrases.values() for t in v]
+    print("paráfrases:", len(todas), "| distintas depois de normalize_text:", len(set(todas)))
+    print("iguais a pergunta do seed:", len(set(todas) & {normalize_text(p) for p in perguntas_seed}), "| iguais a texto de item:", len(set(todas) & {texto_do_item(p, r) for _c, p, r in pares_do_seed()}))
+    conjuntos = {
+        "similarity_eval_dataset.json": ler("scripts/similarity_eval_dataset.json"),
+        "similarity_demo_0412_dataset.json": ler("scripts/similarity_demo_0412_dataset.json"),
+        "similarity_holdout_dataset.json": ler("scripts/similarity_holdout_dataset.json"),
+        "similarity_holdout_v2_dataset.json": ler("scripts/similarity_holdout_v2_dataset.json"),
+    }
+    nc = {normalize_text(c["pergunta"]) for c in calib}
+    for nome, casos in conjuntos.items():
+        nn = {normalize_text(c["pergunta"]) for c in casos}
+        print(f"{nome} ({len(nn)}): iguais a paráfrase {len(nn & set(todas))} | iguais a pergunta da calibração {len(nn & nc)}")
+    print("calibração:", len(calib), "| distintas:", len(nc), "| iguais a paráfrase:", len(nc & set(todas)))
+    print("cenários da faixa iguais a paráfrase:", sum(normalize_text(q) in set(todas) for q in CENARIOS_FAIXA))
+    print(f"paráfrase do cenário {PARAFRASE_CENARIO!r}: item {next(p for p, v in parafrases.items() if PARAFRASE_CENARIO in v)!r} | ocorrências entre as 250: {todas.count(normalize_text(PARAFRASE_CENARIO))}")
+
+
+def rodar(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True, encoding="utf-8", env=os.environ)
+
+
+def consultar(sql: str) -> list[tuple]:
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    async def r() -> list[tuple]:
+        engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                return [tuple(x) for x in (await conn.execute(text(sql))).all()]
+        finally:
+            await engine.dispose()
+
+    for _ in range(60):
+        try:
+            return asyncio.run(r())
+        except OSError:
+            time.sleep(1)
+    raise SystemExit("Postgres descartável não respondeu em 60 s")
+
+
+def s4() -> None:
+    import logging
+
+    consultar("SELECT 1")
+    assert rodar("-m", "alembic", "upgrade", "head").returncode == 0
+    print("alembic heads:", rodar("-m", "alembic", "heads").stdout.strip())
+    r = rodar("-m", "tests.fakes.prepare_state", "seed-50-com-vetor")
+    print("prepare_state:", r.stdout.strip())
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.repositories.faq_repository import FaqRepository
+    from tests.fakes.prepare_state import vetor_do_item
+
+    async def identico() -> None:
+        engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+        try:
+            async with async_sessionmaker(engine)() as session:
+                repo = FaqRepository(session)
+                todos = await repo.list_all()
+                item = next(i for i in todos if i.pergunta == "Como eu cadastro uma conta nova?")
+                achado = await repo.find_nearest_by_embedding(vetor_do_item(item.pergunta, item.resposta), [i.id for i in todos])
+                assert achado is not None
+                print(f"vetor idêntico: item {achado[0].pergunta!r} | 1 - distância = {1.0 - achado[1]!r} | arredondado a 6 casas: {round(1.0 - achado[1], 6)}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(identico())
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    logbuf: list[str] = []
+
+    class Coletor(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            logbuf.append(record.getMessage())
+
+    logging.getLogger("app.services.auth_service").addHandler(Coletor())
+
+    def vetores() -> dict[int, str]:
+        return {i: v for i, v in consultar("SELECT id, embedding::text FROM faq_item")}
+
+    with TestClient(app) as c:
+        c.post("/api/auth/otp/request", json={"email": ADMIN})
+        codigo = re.search(rf"OTP para {re.escape(ADMIN)}: (\d{{6}})", "\n".join(logbuf)).group(1)
+        r = c.post("/api/auth/otp/verify", json={"email": ADMIN, "codigo": codigo})
+        print("otp/verify:", r.status_code, "| cookie session:", "session" in c.cookies)
+        itens = {i["pergunta"]: i for i in c.get("/api/faq").json()}
+        cats = {x["nome"]: x["id"] for x in c.get("/api/faq/categorias").json()} if c.get("/api/faq/categorias").status_code == 200 else {}
+        alvo = itens[P]
+        antes = vetores()
+        nova_cat = cats.get("Pagamentos", alvo["categoria_id"])
+        r = c.put(f"/api/faq/{alvo['id']}", json={"categoria_id": nova_cat, "pergunta": P, "resposta": alvo["resposta"], "ativo": False})
+        depois = vetores()
+        print("PUT só com categoria e ativo novos:", r.status_code, "| categoria:", r.json().get("categoria_id") == nova_cat, "| ativo:", r.json().get("ativo"), "| mesmo embedding de antes:", depois[alvo["id"]] == antes[alvo["id"]] and depois[alvo["id"]] is not None)
+        senha = itens["Como recupero minha senha?"]
+        r = c.delete(f"/api/faq/{senha['id']}")
+        print("DELETE:", r.status_code, r.json(), "| linha ainda existe:", bool(consultar(f"SELECT 1 FROM faq_item WHERE id = {senha['id']}")))
+
+    print("(precisão do pgvector conferida antes, com engine próprio)")
+
+
+{"s1": s1, "s2": s2, "s3": s3, "s4": s4, "s5": s5}[MODE]()
+```
+
 ### Assumptions
 
-Cada linha abaixo veio da política de aceitação automática do modo em lote (*Auto-Accept Policy*), porque o PRD não respondia à decisão. A linha da política que a produziu está entre colchetes. As linhas 19 a 23 vieram da regeneração em modo de uma funcionalidade, na qual as decisões técnicas com recomendação clara foram aplicadas sem entrevista, para o dono revisar.
+Cada linha abaixo veio da política de aceitação automática do modo em lote (*Auto-Accept Policy*), porque o PRD não respondia à decisão. A linha da política que a produziu está entre colchetes. As linhas 19 a 23 vieram da regeneração em modo de uma funcionalidade, na qual as decisões técnicas com recomendação clara foram aplicadas sem entrevista, para o dono revisar. As linhas 24 a 36 vieram da terceira regeneração, também sem entrevista: o dono decidiu em 2026-12-05 as três questões em aberto (linha 24), e as demais decisões técnicas com recomendação clara foram aplicadas para ele revisar. As linhas 13, 14, 16, 21 e 22 foram atualizadas nesta regeneração (tabela de mudanças).
 
 1. **Escopo completo.** O PRD não divide a F01 em Core e Full. [Regra de escopo do Step 2: sem os dois blocos, escopo completo]
 2. **Superfícies do contrato:** `Service` (o gerador tem consumidores fora da F01: F02 e F07, PRD §6 *Provides* e §8), `HTTP API` (chat), `CLI` (pré-geração e avaliação), `Repository` (extensão do catálogo, para os critérios sobre arquivos versionados e histórico do git) e `E2E` (demo publicada). Não há `## UI`: a F01 não muda o frontend, e os passos 3 e 4 de *Experience* dizem "como já faz hoje" e "a mensagem atual". [Contract surface set ambiguous]
@@ -779,17 +1193,30 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 10. **Comando de pré-geração:** stdout para sucesso e stderr para erros; só itens ativos; independe de `SIMILARITY_BACKEND`; checa a chave antes de abrir o banco; base sem itens ativos imprime `0 embeddings gerados, 0 já existiam` (D9). [Partial PRD specifications]
 11. **`eval_similarity`:** resolução do `--dataset`, cabeçalho `Dataset:`, coluna "Item errado", código 2 para arquivo inexistente (D11, D12). [Partial PRD specifications]
 12. **Originalidade do conjunto inédito comparada depois de `normalize_text`**, sem repetição entre os 30 casos, e categoria de uma paráfrase dada pela categoria do item esperado no seed (D13). [Partial PRD specifications]
-13. **Registro da medição.** A rodada do conjunto inédito da segunda rodada é anexada a `docs/similarity_eval_output.txt` com o cabeçalho que contém `similarity_holdout_v2_dataset.json`, num commit posterior a `c178859`, que versiona o conjunto; ninguém roda esse conjunto contra o `embedding` antes da etapa 19 do plano. A primeira rodada já está registrada no mesmo arquivo. [Partial PRD specifications]
-14. **Itens que exigem a OpenAI real ou a demo publicada** (CLI-EVAL-01, CLI-EVAL-02, E2E-DEMO-01, e REPO-HOLDOUT-03, que depende do registro da medição) só podem ser exercitados pelo dono do projeto, com a chave dele (custo estimado abaixo de US$ 0,001 por rodada, cerca de 10 tokens por pergunta). Todos os outros itens usam o stub e nunca chegam à API real. [Contract surface set ambiguous + restrição do dono do repositório]
+13. **Registro da medição.** A rodada do conjunto inédito da terceira rodada é anexada a `docs/similarity_eval_output.txt` com o cabeçalho que contém `similarity_holdout_v3_dataset.json`, num commit posterior ao que versiona esse conjunto e o registro da revisão dos rótulos; ninguém roda esse conjunto contra a busca antes da etapa 32 do plano. A primeira e a segunda rodadas já estão registradas no mesmo arquivo. [Partial PRD specifications]
+14. **Itens que exigem a OpenAI real ou a demo publicada** (CLI-EVAL-01, CLI-EVAL-02, E2E-DEMO-01, e REPO-HOLDOUT-03, que depende do registro da medição) só podem ser exercitados pelo dono do projeto, com a chave dele, que precisa de acesso ao `text-embedding-3-small` e ao `gpt-4.1-mini`. Uso por rodada de 30 casos, do experimento (b): os embeddings dos 300 textos do seed e das 30 perguntas, e a confirmação em cerca de um terço das perguntas, com cerca de 172 tokens de entrada e até 3 de saída por chamada. Todos os outros itens usam o dublê e nunca chegam à API real. [Contract surface set ambiguous + restrição do dono do repositório]
 15. **Riscos de margem abaixo de 20%** (sondas): o fallback a 0,72 acerta o "cenha" com 0,76 (5,6% acima) e barra o maior score de item errado, 0,6875 (4,5% abaixo); um item novo no seed ou uma troca de versão do rapidfuzz pode mudar isso. API-THRESHOLD-01 e 03 usam 0,6875 contra 0,65 (5,8%). [Baseline probe margin under 20%]
-16. **Riscos não sondados, da evidência registrada:** com o vetor de pergunta e resposta, o menor score de um acerto no experimento de calibração (21 casos do gabarito e 9 de 04/12) foi 0,5701 contra o limiar 0,55 (3,7% acima), e o maior score fora da base foi 0,3656; uma variação da API pode derrubar o caso mais justo. Da versão anterior, com o vetor só da pergunta: no gabarito, "Quero falar com uma pessoa de verdade, não um robô" teve 0,5909 contra o limiar 0,55 (7,4% acima); "Quanto tempo demora pra chegar meu produto?" teve 0,62 na rodada original (12,7% acima), e é a pergunta do E2E-DEMO-01. Uma variação da API pode derrubar esses casos. [Baseline probe margin under 20%, aplicado à evidência documentada]
+16. **Riscos não sondados, da evidência registrada:** a faixa de 0,55 a 0,70 foi escolhida no conjunto de calibração (experimento (b)), e a terceira rodada é o teste dela. No experimento (`resultado.txt` e `resultado_ab.txt`), o maior score fora da base foi 0,696, 0,6% abaixo da resposta direta: uma pergunta fora da base pouco mais parecida com um item seria respondida sem passar pelo modelo. O único item errado da calibração teve 0,702, logo acima de 0,70, e foi respondido sem confirmação (o modelo teria dito `NAO`). Os acertos tiveram mínimo de 0,552 (0,4% acima de 0,55) e mediana de 0,758. Chamado para todos os 1ºs colocados da calibração, o modelo disse `NAO` a 2 dos 47 itens certos, ambos acima de 0,70 (0,758 e 0,861), que a faixa responde sem confirmação. Na segunda rodada, com o vetor de pergunta e resposta sem paráfrases, o menor score aceito no gabarito foi 0,57 numa paráfrase e 0,58 no "cenha", contra o limiar 0,55. Uma variação da API pode mudar os casos mais justos. [Baseline probe margin under 20%, aplicado à evidência documentada]
 17. **E2E-DEMO-01 pelo navegador**, medindo do clique em "Enviar" até a bolha do bot, para valer com ou sem outras features já publicadas na demo. [Contract surface set ambiguous]
 18. **Vercel e chave de API.** A troca das variáveis na Vercel e a criação da chave exclusiva com teto de US$ 1 ficam com o dono (PRD §7). A F01 só documenta `FALLBACK_SIMILARITY_THRESHOLD` e o comando de pré-geração no README; a reescrita das seções da demo no README é da F05. [Description too vague: decisão documentada]
 19. **Decisões da regeneração sem entrevista.** D14 (o texto do item é o mesmo do experimento de calibração), D15 (comparação literal no repositório, como a regra da pergunta já fazia) e D16 (migration de dados no lugar de uma coluna com hash) foram aplicadas como recomendação técnica clara, sem perguntar ao dono, para seguir a decisão dele de 2026-12-05: vetor de pergunta e resposta, pelo fluxo completo. [Regeneração: decisão técnica com recomendação clara]
 20. **Login de admin nos itens de edição.** O contrato usa o login por OTP que o backend já tem: sem `SMTP_HOST`, o código aparece no log, o mesmo mecanismo do Playwright (`frontend/e2e/helpers/otp.ts`). Contra o backend local em HTTP, os itens declaram `COOKIE_SECURE=false`, porque com o padrão `true` o cliente HTTP não reenvia o cookie; a primeira execução da sonda `q3`, sem esse ajuste, não recebeu a lista de itens de `GET /api/faq`. [Regeneração: cenário escolhido por sonda]
-21. **Referências do PRD ao conjunto inédito em F04 e F05.** O PRD diz "as 30 do conjunto inédito (F01)" (F04) e "o mesmo arquivo do conjunto inédito de F01" (F05) sem dizer a rodada. Esta spec entrega à F05 o arquivo da segunda rodada (*Provides*). Proposta, com o dono do projeto como responsável: confirmar isso nas specs de F04 e F05 quando forem geradas ou regeneradas. [Regeneração: divergência documentada]
-22. **Migration no banco da demo.** Aplicar `alembic upgrade head` no Neon zera os vetores da demo. A etapa 20 do plano faz isso só depois que a segunda rodada atingir as metas, e confere no próprio banco (Regra 20); até lá, a demo continua com `fuzzy`, como o dono decidiu em 2026-12-05. [Regeneração: decisão do dono registrada]
+21. **Referências do PRD ao conjunto inédito em F04 e F05.** O PRD diz "as 30 do conjunto inédito (F01)" (F04) e "o mesmo arquivo do conjunto inédito de F01" (F05) sem dizer a rodada. Esta spec entrega à F05 o arquivo da terceira rodada (*Provides*). Proposta, com o dono do projeto como responsável: confirmar isso nas specs de F04 e F05 quando forem geradas ou regeneradas. [Regeneração: divergência documentada]
+22. **Migrations e seed no banco da demo.** Aplicar `alembic upgrade head` no Neon zera os vetores da demo (`0002`) e cria a tabela de paráfrases (`0003`); depois, `python -m scripts.seed_faq` acrescenta as paráfrases aos itens iguais aos do seed (D19). A etapa 33 do plano faz isso só depois que a terceira rodada atingir as metas, e confere no próprio banco (Regra 20); até lá, a demo continua com `fuzzy`, como o dono decidiu em 2026-12-05. [Regeneração: decisão do dono registrada]
 23. **Itens de edição e a F07.** API-INVALIDATE-01 e 03 afirmam que o vetor "não é mais o gravado", e não que fica nulo, e API-INVALIDATE-02 não conta requisições: os três continuam válidos quando a F07 passar a gerar o vetor na própria gravação. [Regeneração: decisão técnica com recomendação clara]
+24. **Decisões do dono de 2026-12-05.** (a) Só os 50 itens do seed têm paráfrases, 5 cada; um item criado no painel é buscado só pelo vetor de pergunta e resposta. (b) Com a falha da confirmação na faixa de 0,55 a 0,70, o chat responde "não encontrei", sem cair no `fuzzy`. (c) A terceira rodada é escrita por um agente sem acesso às paráfrases nem à calibração e revisada por um segundo agente, que confere se cada item esperado responde a pergunta; quem implementa não lê as perguntas antes da medição (D28). [Regeneração: decisão do dono registrada]
+25. **Confirmação também no `hybrid`.** A seção "Confirmação na faixa intermediária" do PRD não restringe o backend, e a Regra 1 vale para qualquer busca semântica; a camada vale para `embedding` e `hybrid`, com o mesmo `DIRECT_ANSWER_THRESHOLD` aplicado ao score híbrido (D23). Proposta, com o dono como responsável: rever se o `hybrid` voltar a ser usado, porque a faixa foi calibrada só com o `embedding`. [Regeneração: decisão técnica com recomendação clara]
+26. **Resposta da confirmação.** Só `SIM`, depois de tirar os espaços e passar para maiúsculas, conta como confirmação (D24). O script do experimento aceitava respostas que começam com `SIM`; como as 86 respostas medidas foram exatamente `SIM` ou `NAO`, a regra estrita não muda nenhum resultado medido. [Regeneração: decisão técnica com recomendação clara]
+27. **Texto enviado à confirmação:** a pergunta do visitante como foi digitada (sem `normalize_text`), a pergunta e a resposta do item, como no experimento. [Regeneração: decisão técnica com recomendação clara]
+28. **Lote misto com dois commits** (D20): um lote com itens e paráfrases grava cada tabela no seu commit; uma interrupção entre os dois deixa parte do lote para a consulta seguinte, que gera só o que falta. [Regeneração: decisão técnica com recomendação clara]
+29. **Cossenos programados no dublê** (D26): os scores 0,62, 0,75 e 0,50 dos cenários da faixa vêm de `--similares`, não de semântica; a qualidade da confirmação só é medida com a OpenAI real (etapa 32). [Regeneração: cenário escolhido por sonda]
+30. **Preenchimento das paráfrases pelo seed** (D19), no lugar de uma migration de dados: uma migration não tem como saber se um item da demo foi editado no painel, e o seed compara o par (pergunta, resposta) com o do seed. [Regeneração: decisão técnica com recomendação clara]
+31. **Paráfrases curtas e longas medidas por palavras** (REPO-PARAFRASES-01): o PRD fala em "2 reformulações curtas" e "3 mensagens longas"; o contrato usa o que os textos do experimento medem (até 12 palavras nas 2 primeiras, pelo menos 14 nas 3 últimas, sonda C3). [Regeneração: cenário escolhido por sonda]
+32. **Latência.** A primeira consulta com os 300 textos pendentes faz 3 chamadas de lote em sequência, mais a da pergunta e, na faixa, a da confirmação; a meta de 5 s do E2E-DEMO-01 não foi medida com 3 lotes (a versão anterior fazia 1). A confirmação tem timeout de 5 s por chamada (`VERIFICATION_TIMEOUT_SECONDS`); no experimento, mediana de 571 ms, p90 de 750 ms e máximo de 2.663 ms. A mediana de 1,5 s com embeddings prontos (F05) conta a confirmação quando ela ocorre. [Baseline probe margin under 20%, aplicado à evidência documentada]
+33. **Prompt, modelo e faixa fixados.** O texto dos prompts, o modelo e a faixa de 0,55 a 0,70 são os medidos no experimento (b); mudar qualquer um deles depois da terceira rodada exige uma rodada inédita nova (Regra 2). [Regeneração: decisão técnica com recomendação clara]
+34. **Calibração sem meta.** O conjunto de calibração não mede metas: REPO-CALIB-01 confere só o formato e a originalidade dele. [Partial PRD specifications]
+35. **Issue de acompanhamento.** A F01 já tem a issue #28; esta regeneração não cria outra. A lista de critérios da issue é a da versão anterior do PRD. Proposta, com o dono como responsável: atualizar a issue com os 15 critérios do PRD §9 revisado. [Step 6: issue existente]
+36. **Plano acima da escala da skill.** O plano tem 8 etapas e 33 passos, acima da escala de 4 a 5 etapas e 15 a 25 passos que a skill indica para uma funcionalidade complexa, porque as 4 etapas já implementadas ficam como estão (Step 1.7). O conflito entre as duas instruções foi registrado como melhoria da skill, com a decisão pendente para o dono. [Regeneração: instruções da skill em conflito]
 
 ## 4. Component Overview
 
@@ -797,37 +1224,47 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
-| `backend/app/config.py` | Modified | Configuração | Novo campo `fallback_similarity_threshold: float = 0.72` (variável `FALLBACK_SIMILARITY_THRESHOLD`). |
+| `backend/app/config.py` | Modified | Configuração | Campos `fallback_similarity_threshold: float = 0.72` (`FALLBACK_SIMILARITY_THRESHOLD`), `direct_answer_threshold: float = 0.70` (`DIRECT_ANSWER_THRESHOLD`) e `verification_model: str = "gpt-4.1-mini"` (`VERIFICATION_MODEL`). |
 | `backend/app/services/embedding_generator.py` | New | Gerador em lote (serviço público para F02 e F07) | `EmbeddingBatch` (`@dataclass(frozen=True)`: `modelo: str`, `textos: tuple[str, ...]`, `vetores: tuple[list[float], ...]`); `EmbeddingBatchGenerator(client, modelo)` com `BATCH_SIZE = 100`, `iter_batches(textos)` e `generate(textos)`; ordena `response.data` por `index`; propaga `openai.APIError` sem embrulhar; lista vazia não chama a API. |
-| `backend/app/services/similarity_service.py` | Modified | Busca por similaridade | `texto_do_item(pergunta, resposta) -> str` (D14), usado por `ensure_embeddings` para o texto de cada item; `FuzzySimilarityService(threshold: float \| None = None)`; `EmbeddingSimilarityService(generator: EmbeddingBatchGenerator)` (o cliente e o modelo passam a viver no gerador); `ensure_embeddings` ordena os pendentes por `id`, itera os lotes, grava cada um com `save_embedding_batch` e atribui o vetor em memória com `set_committed_value`; `vector_for` usa `generate([texto_normalizado])`; `HybridSimilarityService` e `FallbackSimilarityService` mantêm o comportamento (a mensagem de log do fallback não muda). |
-| `backend/app/repositories/faq_repository.py` | Modified | Persistência | `save_embedding_batch(pares: Sequence[tuple[int, list[float]]])`: UPDATE por `id` em executemany e `commit()`; não falha se uma linha sumiu; lista vazia não toca o banco. `save_embeddings` é removido. `update` zera `embedding` quando a pergunta ou a resposta muda (D15). |
-| `backend/app/api/_deps.py` | Modified | Dependências compartilhadas | `get_openai_client()` (`lru_cache`; `AsyncOpenAI(api_key=..., timeout=10.0, max_retries=0)`) e `get_embedding_generator()` (`lru_cache`; modelo de `OPENAI_MODEL`). Pontos de montagem que F02 e F07 vão reaproveitar. |
-| `backend/app/api/chat.py` | Modified | Montagem dos backends | `get_similarity_service()`: `fuzzy` → `FuzzySimilarityService(threshold=similarity_threshold)`; `embedding`/`hybrid` com chave vazia → `FuzzySimilarityService(threshold=fallback_similarity_threshold)`; com chave → `FallbackSimilarityService(primário, FuzzySimilarityService(threshold=fallback_similarity_threshold))`. |
+| `backend/app/services/similarity_service.py` | Modified | Busca por similaridade | `texto_do_item(pergunta, resposta) -> str` (D14); `VetorPendente`, `vetores_pendentes` e `gravar_lote` (D20); `ensure_embeddings(itens, repo, *, incluir_parafrases=False)`, que o `EmbeddingSimilarityService` chama com `True`; `FuzzySimilarityService(threshold: float \| None = None)`; `EmbeddingSimilarityService(generator: EmbeddingBatchGenerator)`; `vector_for` usa `generate([texto_normalizado])`; `MatchResult` ganha `pergunta: str`; `ConfirmingSimilarityService(primary, verifier, direct_answer_threshold)` (D23); `HybridSimilarityService` e `FallbackSimilarityService` mantêm o comportamento (a mensagem de log do fallback não muda). |
+| `backend/app/services/answer_verifier.py` | New | Confirmação na faixa intermediária | `AnswerVerifier(client, modelo)` com `verify(pergunta, item_pergunta, item_resposta) -> bool`; constantes `VERIFICATION_TIMEOUT_SECONDS = 5.0`, `VERIFICATION_MAX_TOKENS = 3`, `PROMPT_SISTEMA` e `PROMPT_USUARIO` (D24, seção 5.8). |
+| `backend/app/models/faq_parafrase.py` | New | Modelo | `FaqParafrase` (`id`, `faq_item_id` com FK `ondelete="CASCADE"`, `texto`, `embedding: Vector(1536) \| None`), sem `relationship` (D17). |
+| `backend/app/models/__init__.py` | Modified | Pacote de modelos | Exporta `FaqParafrase`, para o Alembic e os repositórios. |
+| `backend/app/repositories/faq_repository.py` | Modified | Persistência | `save_embedding_batch(pares)`; `list_parafrases_without_embedding(faq_item_ids)`, `count_parafrases_with_embedding(faq_item_ids)` e `save_parafrase_embedding_batch(pares)` (D21); `find_nearest_by_embedding` com o `UNION ALL` de D22; `update` zera `embedding` (D15) e apaga as paráfrases do item (D21) quando a pergunta ou a resposta muda. |
+| `backend/app/api/_deps.py` | Modified | Dependências compartilhadas | `get_openai_client()` (`lru_cache`; `AsyncOpenAI(api_key=..., timeout=10.0, max_retries=0)`), `get_embedding_generator()` (`lru_cache`; modelo de `OPENAI_MODEL`) e `get_answer_verifier()` (`lru_cache`; modelo de `VERIFICATION_MODEL`, com o mesmo cliente). |
+| `backend/app/api/chat.py` | Modified | Montagem dos backends | `get_similarity_service()`: `fuzzy` → `FuzzySimilarityService(threshold=similarity_threshold)`; `embedding`/`hybrid` com chave vazia → `FuzzySimilarityService(threshold=fallback_similarity_threshold)`; com chave → `FallbackSimilarityService(ConfirmingSimilarityService(primário, get_answer_verifier(), direct_answer_threshold), FuzzySimilarityService(threshold=fallback_similarity_threshold))`. |
 | `backend/app/main.py` | Modified | Inicialização | `lifespan` que registra `OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy` (nível WARNING) quando o backend é `embedding` ou `hybrid` e a chave está vazia. |
-| `backend/scripts/gerar_embeddings.py` | New | Comando de pré-geração | Fluxo e mensagens da seção 5.2; usa `get_embedding_generator()` e `FaqRepository`; o texto de cada item vem de `texto_do_item` (D14). |
-| `backend/scripts/eval_similarity.py` | Modified | Avaliação | `argparse` com `--dataset`; resolução do caminho (D11); cabeçalho `Dataset:`; coluna "Item errado" (D12). |
+| `backend/scripts/gerar_embeddings.py` | New | Comando de pré-geração | Fluxo e mensagens da seção 5.2; usa `get_embedding_generator()`, `FaqRepository` e `vetores_pendentes`/`gravar_lote` (D20), sempre com as paráfrases dos itens ativos. |
+| `backend/scripts/eval_similarity.py` | Modified | Avaliação | `argparse` com `--dataset`; resolução do caminho (D11); cabeçalho `Dataset:`; coluna "Item errado" (D12). Usa a mesma montagem de `get_similarity_service()`, com a confirmação. |
+| `backend/scripts/seed_faq.py` | Modified | Seed | `PARAFRASES_DO_SEED` (D18) e o fluxo de D19 (seção 5.9). |
 | `backend/scripts/similarity_holdout_dataset.json` | New | Conjunto inédito da primeira rodada | 30 casos no formato da seção 6.2; medido e gasto. |
-| `backend/scripts/similarity_holdout_v2_dataset.json` | New | Conjunto inédito da segunda rodada | 30 casos no formato da seção 6.2, versionado em `c178859`, antes de qualquer medição. |
+| `backend/scripts/similarity_holdout_v2_dataset.json` | New | Conjunto inédito da segunda rodada | 30 casos no formato da seção 6.2; medido e gasto. |
+| `backend/scripts/similarity_holdout_v3_dataset.json` | New | Conjunto inédito da terceira rodada | 30 casos no formato da seção 6.2, escritos e revisados conforme D28, versionados antes de qualquer medição. |
+| `backend/scripts/similarity_calibration_dataset.json` | New | Conjunto de calibração | 64 casos (D27). |
 | `backend/scripts/similarity_demo_0412_dataset.json` | New | Casos de 04/12 | Os 9 casos da seção 6.2. |
 | `backend/tests/fakes/__init__.py` | New | Pacote | Vazio. |
-| `backend/tests/fakes/openai_embeddings_stub.py` | New | Dublê da API de embeddings | Servidor da seção 5.5, com `main()` para `python -m tests.fakes.openai_embeddings_stub` e uma função para subir numa thread com porta efêmera nos testes. |
-| `backend/tests/fakes/prepare_state.py` | New | Preparador dos estados do contrato | `python -m tests.fakes.prepare_state <estado>`; `vetor_do_item` usa `texto_do_item`; estado novo `base-0001-com-vetor` (revisão `0001` do Alembic com os 50 itens do seed e seus vetores). |
+| `backend/tests/fakes/openai_embeddings_stub.py` | New | Dublê da API da OpenAI | Servidor da seção 5.5, com `main()` para `python -m tests.fakes.openai_embeddings_stub` e `start_stub(...)` para subir numa thread com porta efêmera nos testes; `requests()` (embeddings) e `confirmations()` (confirmação). |
+| `backend/tests/fakes/similares_confirmacao.json` | New | Cossenos programados | Os três textos de D26. |
+| `backend/tests/fakes/prepare_state.py` | New | Preparador dos estados do contrato | `python -m tests.fakes.prepare_state <estado>`; `vetor_do_item` usa `texto_do_item`; os estados `seed-50-*` e `base-150-sem-vetor` têm as 250 paráfrases; estados `base-0001-com-vetor`, `base-vazia` e `base-sem-parafrases` (D29). |
 | `backend/alembic/versions/0002_vetor_pergunta_e_resposta.py` | New | Migration de dados | `UPDATE faq_item SET embedding = NULL` no `upgrade` e no `downgrade` (D16). |
+| `backend/alembic/versions/0003_parafrases_do_item.py` | New | Migration de esquema | Cria `faq_parafrase` e `ix_faq_parafrase_faq_item_id`; o `downgrade` remove os dois (D17). |
 
 **Documentação e configuração:**
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
-| `README.md` | Modified | Documentação | Linha de `FALLBACK_SIMILARITY_THRESHOLD` na tabela de variáveis (padrão `0.72`, só para o fuzzy de fallback de `embedding`/`hybrid`); comando `python -m scripts.gerar_embeddings` na seção de deploy, junto de migrations e seed, com o aviso de que a migration `0002` zera os vetores e de que a pré-geração roda depois dela. |
-| `.env.example` | Modified | Configuração de exemplo | `FALLBACK_SIMILARITY_THRESHOLD=0.72`. |
-| `docs/ARQUITETURA.md` | Modified | Convenções | Troca a menção a `save_embeddings` por `save_embedding_batch` e descreve o gerador em lote, o texto do vetor do item (pergunta e resposta) e a invalidação na edição. |
-| `docs/similarity_eval_output.txt` | Modified | Saída bruta das avaliações | Anexa a rodada do gabarito e a do conjunto inédito da segunda rodada, com o cabeçalho `Dataset:` (a primeira rodada já está registrada). |
+| `README.md` | Modified | Documentação | Linhas de `FALLBACK_SIMILARITY_THRESHOLD` (padrão `0.72`, só para o fuzzy de fallback de `embedding`/`hybrid`), `DIRECT_ANSWER_THRESHOLD` (padrão `0.70`, score a partir do qual o chat responde sem confirmação) e `VERIFICATION_MODEL` (padrão `gpt-4.1-mini`, modelo da confirmação) na tabela de variáveis; na seção de deploy, a ordem migrations, seed (que completa as paráfrases) e `python -m scripts.gerar_embeddings`, com o aviso de que a migration `0002` zera os vetores e de que a chave precisa de acesso aos dois modelos. |
+| `.env.example` | Modified | Configuração de exemplo | `FALLBACK_SIMILARITY_THRESHOLD=0.72`, `DIRECT_ANSWER_THRESHOLD=0.70` e `VERIFICATION_MODEL=gpt-4.1-mini`. |
+| `docs/ARQUITETURA.md` | Modified | Convenções | Gerador em lote e `save_embedding_batch`; texto do vetor do item; paráfrases (tabela, busca pelo maior cosseno, invalidação e exclusão); camada de confirmação e o componente único que chama o modelo de linguagem. |
+| `docs/similarity_eval_output.txt` | Modified | Saída bruta das avaliações | Anexa a rodada do gabarito e a do conjunto inédito da terceira rodada, com o cabeçalho `Dataset:` (a primeira e a segunda rodadas já estão registradas). |
+| `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` | New | Registro da revisão dos rótulos | Tabela `caso \| tipo \| veredito` dos 30 casos da terceira rodada, sem o texto das perguntas (D28). |
 
 **Database:**
 
 | Migration File | Tables Affected | Operation | Notes |
 |----------------|-----------------|-----------|-------|
-| `0002_vetor_pergunta_e_resposta.py` | `faq_item` | UPDATE de dados | Zera `embedding` (D16). A coluna `embedding vector(1536)` já existe (`0001_initial_schema.py`); sem mudança de esquema. |
+| `0002_vetor_pergunta_e_resposta.py` | `faq_item` | UPDATE de dados | Zera `embedding` (D16). A coluna `embedding vector(1536)` já existe (`0001_initial_schema.py`). |
+| `0003_parafrases_do_item.py` | `faq_parafrase` (nova) | CREATE TABLE e CREATE INDEX | D17; o `downgrade` faz DROP INDEX e DROP TABLE. |
 
 ## 5. API Contracts
 
@@ -855,7 +1292,7 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 | `resposta` | `string` | Resposta do item, ou a mensagem de "não encontrei" |
 | `faq_item_id` | `integer \| null` | Item escolhido |
 | `categoria` | `string \| null` | Nome da categoria do item |
-| `sem_resposta` | `boolean` | `true` abaixo do limiar aplicado |
+| `sem_resposta` | `boolean` | `true` abaixo do limiar aplicado, ou na faixa intermediária sem a confirmação |
 | `score` | `number \| null` | Similaridade do item escolhido |
 
 **Response Example (resposta pelo `embedding`):**
@@ -869,7 +1306,7 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 }
 ```
 
-**Response Example (fallback com a OpenAI indisponível, abaixo de 0,72):**
+**Response Example (fallback com a OpenAI indisponível, abaixo de 0,72; ou faixa intermediária sem confirmação):**
 ```json
 {
   "resposta": "Não encontrei uma resposta para sua pergunta. Tente reformular ou entre em contato com o suporte.",
@@ -882,12 +1319,14 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 
 **Comportamento por configuração:**
 
-| `SIMILARITY_BACKEND` | Chave | Situação da API | Busca usada | Limiar aplicado |
-|---|---|---|---|---|
-| `fuzzy` | qualquer | não é chamada | fuzzy | `SIMILARITY_THRESHOLD` |
-| `embedding` ou `hybrid` | preenchida | responde | embedding ou híbrido | `SIMILARITY_THRESHOLD` |
-| `embedding` ou `hybrid` | preenchida | falha (`openai.APIError`: 429, 401, 5xx, timeout, rede) | fuzzy de fallback, com aviso no log | `FALLBACK_SIMILARITY_THRESHOLD` |
-| `embedding` ou `hybrid` | vazia | nunca é chamada | fuzzy de fallback, aviso só na inicialização | `FALLBACK_SIMILARITY_THRESHOLD` |
+| `SIMILARITY_BACKEND` | Chave | Situação da API | Score do 1º item | Resultado | Limiar aplicado |
+|---|---|---|---|---|---|
+| `fuzzy` | qualquer | não é chamada | qualquer | fuzzy, sem confirmação | `SIMILARITY_THRESHOLD` |
+| `embedding` ou `hybrid` | preenchida | responde | abaixo de `SIMILARITY_THRESHOLD` | "não encontrei", sem confirmação | `SIMILARITY_THRESHOLD` |
+| `embedding` ou `hybrid` | preenchida | responde | de `SIMILARITY_THRESHOLD` até abaixo de `DIRECT_ANSWER_THRESHOLD` | o item com o `SIM` da confirmação; "não encontrei" com outra resposta ou com a falha da confirmação (aviso no log) | `SIMILARITY_THRESHOLD` e `DIRECT_ANSWER_THRESHOLD` |
+| `embedding` ou `hybrid` | preenchida | responde | `DIRECT_ANSWER_THRESHOLD` ou mais | o item, sem confirmação | `DIRECT_ANSWER_THRESHOLD` |
+| `embedding` ou `hybrid` | preenchida | os embeddings falham (`openai.APIError`: 429, 401, 5xx, timeout, rede) | — | fuzzy de fallback, com aviso no log, sem confirmação | `FALLBACK_SIMILARITY_THRESHOLD` |
+| `embedding` ou `hybrid` | vazia | nunca é chamada | — | fuzzy de fallback, aviso só na inicialização | `FALLBACK_SIMILARITY_THRESHOLD` |
 
 **Error Codes:**
 
@@ -896,17 +1335,17 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 | (validação) | 422 | `pergunta` ausente, vazia ou acima de 1.000 caracteres (sem mudança) |
 | (limite) | 429 | `{"detail": "Muitas requisições. Tente novamente em instantes."}` (sem mudança) |
 
-Falha da OpenAI nunca produz 500: vira fallback.
+Falha da OpenAI nunca produz 500: a dos embeddings vira fallback, e a da confirmação vira "não encontrei".
 
 ### 5.2 `python -m scripts.gerar_embeddings` (executado de `backend/`)
 
 Sem argumentos. Lê `OPENAI_API_KEY`, `OPENAI_MODEL`, `DATABASE_URL` e, se presente, `OPENAI_BASE_URL`.
 
-Fluxo: (1) chave vazia → mensagem de erro e código 1, sem abrir o banco; (2) carrega os itens ativos; `M` = itens ativos que já têm vetor; (3) envia os pendentes, ordenados por `id`, ao gerador e grava cada lote assim que ele volta; (4) imprime o resumo.
+Fluxo: (1) chave vazia → mensagem de erro e código 1, sem abrir o banco; (2) carrega os itens ativos e as paráfrases deles; `M` = itens ativos com vetor mais paráfrases com vetor; (3) envia os pendentes (itens por `id`, depois paráfrases por `id`, D20) ao gerador e grava cada lote assim que ele volta; (4) imprime o resumo, com `N` contando itens e paráfrases gerados.
 
 | Situação | Saída | Fluxo | Código |
 |---|---|---|---|
-| Sucesso | `N embeddings gerados, M já existiam` (por exemplo, `50 embeddings gerados, 0 já existiam`) | stdout | 0 |
+| Sucesso | `N embeddings gerados, M já existiam` (por exemplo, `300 embeddings gerados, 0 já existiam` com o seed) | stdout | 0 |
 | Chave vazia ou ausente | `OPENAI_API_KEY não definida: nada foi gerado` | stderr | 1 |
 | `openai.APIError` no meio (rede, 5xx, 429) | `N gerados antes da falha; rode de novo para concluir`, com `N` = vetores gravados nos lotes concluídos | stderr | 1 |
 
@@ -929,7 +1368,7 @@ TOTAL             90.0%      27/30   0/30
 
 | Situação | Saída | Código |
 |---|---|---|
-| Rodada concluída | relatório acima (stdout); avisos de fallback, se houver, em stderr | 0 |
+| Rodada concluída | relatório acima (stdout); avisos de fallback ou de falha da confirmação, se houver, em stderr | 0 |
 | Arquivo inexistente | `Arquivo de dataset não encontrado: <caminho dado>` (stderr), sem abrir o banco nem chamar a API | 2 |
 
 ### 5.4 Serviço `EmbeddingBatchGenerator` (`app/services/embedding_generator.py`)
@@ -945,26 +1384,31 @@ TOTAL             90.0%      27/30   0/30
 
 Fábrica de produção: `app.api._deps.get_embedding_generator()`, uma instância por processo, com o cliente de D3.
 
-### 5.5 Dublê `POST /v1/embeddings` (`backend/tests/fakes/openai_embeddings_stub.py`)
+### 5.5 Dublê da API da OpenAI (`backend/tests/fakes/openai_embeddings_stub.py`)
 
-Execução: `cd backend && python -m tests.fakes.openai_embeddings_stub --port <porta> --log <arquivo> [opções]`. O backend aponta para ele com `OPENAI_BASE_URL=http://127.0.0.1:<porta>/v1`.
+Execução: `cd backend && python -m tests.fakes.openai_embeddings_stub --port <porta> --log <arquivo> [opções]`. O backend aponta para ele com `OPENAI_BASE_URL=http://127.0.0.1:<porta>/v1`, o que vale para os embeddings e para a confirmação.
 
 | Opção | Padrão | Descrição |
 |---|---|---|
 | `--host` | `127.0.0.1` | Endereço de escuta |
 | `--port` | (obrigatória) | Porta de escuta |
 | `--log` | (obrigatória) | Arquivo JSONL, esvaziado na inicialização, com uma linha por requisição recebida |
-| `--fail-from-call N` | `0` (nunca) | A N-ésima requisição e todas as seguintes falham (contagem a partir de 1) |
-| `--fail-status S` | `500` | Status HTTP das requisições que falham |
-| `--fail-code C` | (vazio) | Valor de `error.code` no corpo de erro, por exemplo `api_key_spend_limit_exceeded` com `--fail-status 429` |
-| `--fail-disconnect` | desligado | As requisições que falham têm a conexão fechada sem resposta (simula erro de rede) |
+| `--fail-from-call N` | `0` (nunca) | A N-ésima requisição de embeddings e todas as seguintes falham (contagem a partir de 1) |
+| `--fail-status S` | `500` | Status HTTP das requisições de embeddings que falham |
+| `--fail-code C` | (vazio) | Valor de `error.code` no corpo de erro dos embeddings, por exemplo `api_key_spend_limit_exceeded` com `--fail-status 429` |
+| `--fail-disconnect` | desligado | As requisições de embeddings que falham têm a conexão fechada sem resposta (simula erro de rede) |
+| `--similares ARQ` | (nenhum) | Lista JSON de `{"texto", "alvo", "cosseno"}`: para um `texto` listado, o vetor devolvido tem exatamente o `cosseno` dado com o vetor do `alvo` (D26) |
+| `--confirm-answer T` | `SIM` | Conteúdo devolvido por `/v1/chat/completions` |
+| `--confirm-fail-status S` | `0` (nunca) | Com outro valor, toda requisição de confirmação falha com esse status |
+| `--confirm-fail-code C` | (vazio) | Valor de `error.code` no corpo de erro da confirmação |
+| `--confirm-delay SEG` | `0` | Segundos de espera antes de responder a uma confirmação |
 
-**Request Example (enviado pelo SDK):**
+**Embeddings — Request Example (enviado pelo SDK):**
 ```json
 { "model": "text-embedding-3-small", "input": ["qual o prazo de entrega"], "encoding_format": "base64" }
 ```
 
-**Response Example (200):** um vetor por texto, de 1.536 números com norma 1, derivado de forma determinística do SHA-256 do texto (textos iguais dão vetores iguais). O dublê sempre devolve números em ponto flutuante; o SDK aceita esse formato mesmo quando pediu `base64` (ele só decodifica quando o valor é texto).
+**Embeddings — Response Example (200):** um vetor por texto, de 1.536 números com norma 1, derivado de forma determinística do SHA-256 do texto (textos iguais dão vetores iguais), salvo os textos de `--similares`. O dublê sempre devolve números em ponto flutuante; o SDK aceita esse formato mesmo quando pediu `base64` (ele só decodifica quando o valor é texto).
 ```json
 {
   "object": "list",
@@ -974,65 +1418,161 @@ Execução: `cd backend && python -m tests.fakes.openai_embeddings_stub --port <
 }
 ```
 
-**Response Example (falha com `--fail-status 429 --fail-code api_key_spend_limit_exceeded`):**
+**Confirmação — Request Example (enviado pelo `AnswerVerifier`):**
+```json
+{ "model": "gpt-4.1-mini", "temperature": 0, "max_tokens": 3, "messages": [{ "role": "system", "content": "Você confere ..." }, { "role": "user", "content": "Mensagem do cliente: ..." }] }
+```
+
+**Confirmação — Response Example (200):**
+```json
+{
+  "id": "chatcmpl-stub", "object": "chat.completion", "created": 0, "model": "gpt-4.1-mini",
+  "choices": [{ "index": 0, "message": { "role": "assistant", "content": "SIM" }, "finish_reason": "stop" }],
+  "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
+}
+```
+
+**Falha (embeddings com `--fail-status 429 --fail-code api_key_spend_limit_exceeded`, ou confirmação com `--confirm-fail-status 429 --confirm-fail-code insufficient_quota`):**
 ```json
 { "error": { "message": "simulated failure", "type": "insufficient_quota", "code": "api_key_spend_limit_exceeded" } }
 ```
 
-**Linha do log (JSONL):**
+**Linhas do log (JSONL):**
 ```json
-{"n": 1, "model": "text-embedding-3-small", "input": ["qual o prazo de entrega"], "status": 200}
+{"n": 1, "endpoint": "embeddings", "model": "text-embedding-3-small", "input": ["qual o prazo de entrega"], "status": 200}
+{"n": 1, "endpoint": "chat/completions", "model": "gpt-4.1-mini", "temperature": 0, "max_tokens": 3, "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}], "status": 200}
 ```
-`input` é sempre gravado como lista; `status` é o status devolvido, ou `"disconnect"`.
+`n` conta por endpoint; `input` é sempre gravado como lista; `status` é o status devolvido, `"disconnect"` ou `"timeout"` quando o cliente desiste antes da resposta.
 
 **Error Codes:**
 
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
-| `not_found` | 404 | Caminho diferente de `/v1/embeddings` |
-| `invalid_request` | 400 | Corpo sem `input` ou `input` vazio |
+| `not_found` | 404 | Caminho diferente de `/v1/embeddings` e `/v1/chat/completions` |
+| `invalid_request` | 400 | Embeddings com corpo sem `input` ou com `input` vazio; confirmação sem `messages` |
 
 ### 5.6 `PUT /api/faq/{id}` (formato sem mudança)
 
-Rota do painel do admin, protegida pela sessão de admin (cookie `session`). O corpo (`categoria_id`, `pergunta`, `resposta`, `ativo`) e a resposta não mudam. Muda o efeito no banco: se a `pergunta` ou a `resposta` recebida difere da gravada, `faq_item.embedding` do item vira `NULL` na mesma transação (D15); mudar só `categoria_id` ou `ativo` mantém o vetor. A consulta seguinte com `embedding` ou `hybrid` gera de novo só esse item.
+Rota do painel do admin, protegida pela sessão de admin (cookie `session`). O corpo (`categoria_id`, `pergunta`, `resposta`, `ativo`) e a resposta não mudam. Muda o efeito no banco: se a `pergunta` ou a `resposta` recebida difere da gravada, `faq_item.embedding` do item vira `NULL` (D15) e as linhas de `faq_parafrase` do item são apagadas (D21), na mesma transação; mudar só `categoria_id` ou `ativo` mantém o vetor e as paráfrases. A consulta seguinte com `embedding` ou `hybrid` gera de novo só esse item.
+
+### 5.7 `DELETE /api/faq/{id}` (formato sem mudança)
+
+Rota do painel do admin, protegida pela sessão de admin. Resposta 200 `{"deleted": true}`, como hoje. Muda o efeito no banco: as linhas de `faq_parafrase` do item são apagadas pelo `ON DELETE CASCADE` (D17).
+
+### 5.8 Serviço `AnswerVerifier` (`app/services/answer_verifier.py`, interno ao backend)
+
+| Membro | Assinatura | Comportamento |
+|---|---|---|
+| construtor | `AnswerVerifier(client: AsyncOpenAI, modelo: str)` | Guarda o cliente de D3 e o modelo (`VERIFICATION_MODEL`). |
+| `verify` | `async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool` | Uma chamada `client.chat.completions.create(model=modelo, temperature=0, max_tokens=VERIFICATION_MAX_TOKENS, messages=[{"role": "system", "content": PROMPT_SISTEMA}, {"role": "user", "content": PROMPT_USUARIO.format(...)}], timeout=VERIFICATION_TIMEOUT_SECONDS)`. Devolve `True` só se `choices[0].message.content.strip().upper() == "SIM"`. Conteúdo nulo ou sem `choices` → `False`. `openai.APIError` → registra `Falha na confirmação da resposta, respondendo não encontrei: <_motivo_da_falha(exc)>` (WARNING) e devolve `False`; nunca propaga. |
+
+`PROMPT_SISTEMA`:
+```
+Você confere as respostas de um chatbot de FAQ de uma loja online. Você recebe a mensagem de um cliente e um item do FAQ, com pergunta e resposta. Responda só SIM se a resposta do item responde ao que o cliente quer saber, ou só NAO se não responde, inclusive quando o item é do mesmo assunto mas não cobre o que foi perguntado.
+```
+
+`PROMPT_USUARIO` (com `{pergunta}`, `{item}` e `{resposta}`):
+```
+Mensagem do cliente: {pergunta}
+
+Item do FAQ
+Pergunta: {item}
+Resposta: {resposta}
+
+A resposta do item responde ao que o cliente quer saber? Responda SIM ou NAO.
+```
+
+Exemplo de log de falha (429): `Falha na confirmação da resposta, respondendo não encontrei: RateLimitError (HTTP 429)`; de timeout: `Falha na confirmação da resposta, respondendo não encontrei: APITimeoutError`. A mensagem da API nunca entra no log.
+
+### 5.9 `python -m scripts.seed_faq` (executado de `backend/`)
+
+| Situação | Saída (stdout) | Efeito | Código |
+|---|---|---|---|
+| Base vazia | `Seed concluído: 50 perguntas em 6 categorias.` e `Paráfrases do seed: 250 acrescentadas.` | cria categorias, itens e paráfrases, sem vetor | 0 |
+| Base já populada | `Base de FAQ já populada, pulando seed.` e `Paráfrases do seed: N acrescentadas.` | acrescenta as 5 paráfrases de cada item cujo par (pergunta, resposta) é igual a um do seed e que não tem nenhuma paráfrase; `N` = paráfrases acrescentadas (0 na segunda execução) | 0 |
 
 ## 6. Data Model
 
 ### 6.1 Banco
 
-Sem mudança de esquema. A coluna `faq_item.embedding` (`vector(1536)`, nula) continua sendo o único lugar dos vetores dos itens; a migration de dados `0002` zera os vetores gravados antes desta feature (D16).
+A coluna `faq_item.embedding` (`vector(1536)`, nula) continua sendo o lugar do vetor de cada item; a migration de dados `0002` zera os vetores gravados antes desta feature (D16). A migration de esquema `0003` cria a tabela `faq_parafrase` (D17).
 
 **Table: `faq_item`** (colunas relevantes, sem mudança)
 
 | Column | Type | Nullable | Default | Description |
 |--------|------|----------|---------|-------------|
 | `id` | `integer` | No | serial | Chave primária; define a ordem dos pendentes nos lotes |
-| `pergunta` | `text` | No | - | Primeira parte do texto do vetor; mudá-la invalida o vetor |
-| `resposta` | `text` | No | - | Segunda parte do texto do vetor; mudá-la invalida o vetor |
-| `ativo` | `boolean` | No | `true` | Só itens ativos são gerados |
+| `pergunta` | `text` | No | - | Primeira parte do texto do vetor; mudá-la invalida o vetor e apaga as paráfrases |
+| `resposta` | `text` | No | - | Segunda parte do texto do vetor; mudá-la invalida o vetor e apaga as paráfrases |
+| `ativo` | `boolean` | No | `true` | Só itens ativos (e as paráfrases deles) são gerados e buscados |
 | `embedding` | `vector(1536)` | Yes | `NULL` | Vetor de `texto_do_item(pergunta, resposta)`; nulo até ser gerado |
 
-**Indexes:** sem índice novo (50 a 150 itens; a busca é por `id IN (...)` com `ORDER BY` de distância e `LIMIT 1`).
+**Table: `faq_parafrase`** (nova)
+
+| Column | Type | Nullable | Default | Description |
+|--------|------|----------|---------|-------------|
+| `id` | `integer` | No | serial | Chave primária; define a ordem das paráfrases pendentes nos lotes |
+| `faq_item_id` | `integer` | No | - | Item da paráfrase; FK para `faq_item(id)` com `ON DELETE CASCADE` |
+| `texto` | `text` | No | - | Texto da paráfrase, como está em `PARAFRASES_DO_SEED` |
+| `embedding` | `vector(1536)` | Yes | `NULL` | Vetor de `normalize_text(texto)`; nulo até ser gerado |
+
+**Indexes:** sem índice vetorial (50 a 150 itens e até 250 paráfrases; a busca é por `id IN (...)` com `ORDER BY` de distância e `LIMIT 1`).
 
 | Index Name | Columns | Type | Purpose |
 |------------|---------|------|---------|
-| `faq_item_pkey` | `id` | btree | UPDATE por `id` na gravação por lote |
+| `faq_item_pkey` | `faq_item.id` | btree | UPDATE por `id` na gravação por lote |
+| `faq_parafrase_pkey` | `faq_parafrase.id` | btree | UPDATE por `id` na gravação por lote das paráfrases |
+| `ix_faq_parafrase_faq_item_id` | `faq_parafrase.faq_item_id` | btree | Paráfrases dos candidatos na busca, apagar as do item na edição e a cascata na exclusão |
 
 **Constraints:**
 
 | Constraint | Type | Definition | Purpose |
 |------------|------|------------|---------|
 | `faq_item_pkey` | PRIMARY KEY | `id` | Alvo do UPDATE por lote |
+| `faq_parafrase_pkey` | PRIMARY KEY | `id` | Alvo do UPDATE por lote das paráfrases |
+| `faq_parafrase_faq_item_id_fkey` | FOREIGN KEY | `faq_item_id` → `faq_item(id)` `ON DELETE CASCADE` | Excluir o item apaga as paráfrases |
 
 **Gravação por lote (referência do SQL emitido):**
 ```sql
 UPDATE faq_item SET embedding = $1 WHERE faq_item.id = $2;  -- executemany, um conjunto de parâmetros por item do lote
 COMMIT;
+UPDATE faq_parafrase SET embedding = $1 WHERE faq_parafrase.id = $2;  -- executemany, uma por paráfrase do lote
+COMMIT;
+```
+
+**Busca (referência do SQL emitido, D22):**
+```sql
+SELECT faq_item.*, d.distancia
+FROM (
+    SELECT id AS faq_item_id, embedding <=> $1 AS distancia FROM faq_item
+    WHERE id = ANY($2) AND embedding IS NOT NULL
+    UNION ALL
+    SELECT faq_item_id, embedding <=> $1 FROM faq_parafrase
+    WHERE faq_item_id = ANY($2) AND embedding IS NOT NULL
+) AS d
+JOIN faq_item ON faq_item.id = d.faq_item_id
+ORDER BY d.distancia
+LIMIT 1;
 ```
 
 **Migration `0002` (referência do SQL emitido):**
 ```sql
 UPDATE faq_item SET embedding = NULL;  -- no upgrade e no downgrade
+```
+
+**Migration `0003` (referência do SQL emitido):**
+```sql
+-- upgrade
+CREATE TABLE faq_parafrase (
+    id SERIAL PRIMARY KEY,
+    faq_item_id INTEGER NOT NULL REFERENCES faq_item (id) ON DELETE CASCADE,
+    texto TEXT NOT NULL,
+    embedding VECTOR(1536)
+);
+CREATE INDEX ix_faq_parafrase_faq_item_id ON faq_parafrase (faq_item_id);
+-- downgrade
+DROP INDEX ix_faq_parafrase_faq_item_id;
+DROP TABLE faq_parafrase;
 ```
 
 ### 6.2 Arquivos de casos
@@ -1047,7 +1587,11 @@ Mesmo formato do gabarito atual (`backend/scripts/similarity_eval_dataset.json`)
 
 **`similarity_holdout_dataset.json` (conjunto inédito da primeira rodada, medido em 2026-12-05 e gasto):** 30 objetos; 20 `parafrase` com pelo menos 3 por categoria do seed (Conta, Pagamentos, Suporte Técnico, Entrega, Conta Premium, Segurança e Privacidade) e 10 `sem_match`. Nenhuma `pergunta` igual, depois de `normalize_text`, a uma das 21 do gabarito, a uma das 9 de 04/12 ou a outra do próprio conjunto. As perguntas são escritas em português do Brasil corrente, com as palavras de quem pergunta e não com o texto cadastrado; as fora da base são plausíveis para uma loja online (perto do domínio, mas sem item que as responda), para que o teste seja informativo. Ninguém roda o arquivo contra o `embedding` antes do commit que o versiona.
 
-**`similarity_holdout_v2_dataset.json` (conjunto inédito da segunda rodada):** as mesmas regras do da primeira rodada, e nenhuma `pergunta` igual, depois de `normalize_text`, a uma das 30 da primeira rodada. Versionado no commit `c178859`, antes de qualquer medição; o primeiro resultado dele só entra em `docs/similarity_eval_output.txt` na etapa 19 do plano.
+**`similarity_holdout_v2_dataset.json` (conjunto inédito da segunda rodada, medido em 2026-12-05 e gasto):** as mesmas regras do da primeira rodada, e nenhuma `pergunta` igual, depois de `normalize_text`, a uma das 30 da primeira rodada. Versionado no commit `c178859`, antes de qualquer medição.
+
+**`similarity_holdout_v3_dataset.json` (conjunto inédito da terceira rodada):** as mesmas regras de quantidade, tipo, categoria e estilo, e nenhuma `pergunta` igual, depois de `normalize_text`, a uma das 21 do gabarito, das 9 de 04/12, das 60 das duas primeiras rodadas, das 64 do conjunto de calibração ou das 250 paráfrases dos itens, nem a outra do próprio conjunto. Escrito e revisado conforme D28; em cada `parafrase`, a resposta do item esperado responde a pergunta, e em cada `sem_match` nenhum item responde. O primeiro resultado dele só entra em `docs/similarity_eval_output.txt` na etapa 32 do plano.
+
+**`similarity_calibration_dataset.json` (conjunto de calibração):** 64 objetos; 48 `parafrase` (8 por categoria, mensagens longas) e 16 `sem_match`, todos distintos depois de `normalize_text` e nenhum igual a uma paráfrase dos itens (D27).
 
 **`similarity_demo_0412_dataset.json` (9 casos de 04/12):**
 
@@ -1063,26 +1607,31 @@ Mesmo formato do gabarito atual (`backend/scripts/similarity_eval_dataset.json`)
 | Quais formas de pagamento vocês aceitam? | Quais formas de pagamento são aceitas? | `caso_facil` |
 | Vocês vendem carros usados? | `null` | `sem_match` |
 
+**`docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` (registro da revisão):** uma tabela com as colunas `caso`, `tipo` e `veredito`, uma linha por caso da terceira rodada, de 1 a 30 na ordem do arquivo; `tipo` igual ao do caso; `veredito` `responde` em toda `parafrase` e `nenhum item responde` em toda `sem_match`. O arquivo não traz o texto de nenhuma pergunta.
+
 ## 7. Testing Strategy
 
-Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/`MagicMock`, sem Postgres real). Os testes do gerador e do comando sobem o dublê da seção 5.5 numa thread, com porta efêmera.
+Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/`MagicMock`, sem Postgres real). Os testes do gerador, do verificador e do comando sobem o dublê da seção 5.5 numa thread, com porta efêmera.
 
 **Test File Structure:**
 
 | Test File | Test Type | Target | Coverage Goal |
 |-----------|-----------|--------|---------------|
 | `backend/tests/test_embedding_generator.py` | Unit + integração com o dublê | `EmbeddingBatchGenerator` | 95% |
-| `backend/tests/test_similarity_service.py` | Unit (modificado) | geração pendente em lote, pergunta pelo gerador, limiar do fuzzy | 90% |
-| `backend/tests/test_faq_repository.py` | Unit (modificado) | `save_embedding_batch` | 90% |
+| `backend/tests/test_similarity_service.py` | Unit (modificado) | geração pendente em lote com paráfrases, pergunta pelo gerador, limiar do fuzzy, camada de confirmação | 90% |
+| `backend/tests/test_answer_verifier.py` | Unit + integração com o dublê | `AnswerVerifier` | 100% dos ramos |
+| `backend/tests/test_faq_repository.py` | Unit (modificado) | gravação por lote, paráfrases, edição | 90% |
 | `backend/tests/test_chat_factory.py` | Unit | `get_similarity_service` | 100% dos ramos |
-| `backend/tests/test_config.py` | Unit (modificado) | `fallback_similarity_threshold` | campo novo |
+| `backend/tests/test_config.py` | Unit (modificado) | campos novos | campos novos |
 | `backend/tests/test_main.py` | Unit (modificado) | aviso de inicialização | ramo novo |
-| `backend/tests/test_gerar_embeddings.py` | Unit + dublê | comando de pré-geração | 90% |
+| `backend/tests/test_gerar_embeddings.py` | Unit + dublê | comando de pré-geração com paráfrases | 90% |
+| `backend/tests/test_seed_faq.py` | Unit | `PARAFRASES_DO_SEED` e o fluxo de D19 | 100% dos ramos |
 | `backend/tests/test_eval_similarity.py` | Unit | `--dataset`, resolução do caminho, coluna "Item errado" | 90% |
-| `backend/tests/test_similarity_datasets.py` | Unit | regras dos dois arquivos de casos novos | 100% das regras |
-| `backend/tests/test_openai_embeddings_stub.py` | Integração | o próprio dublê | opções de falha e log |
-| `backend/tests/test_prepare_state.py` | Unit (modificado) | `vetor_do_item` com pergunta e resposta | ramo novo |
+| `backend/tests/test_similarity_datasets.py` | Unit | regras dos arquivos de casos, da calibração e do registro da revisão | 100% das regras |
+| `backend/tests/test_openai_embeddings_stub.py` | Integração | o próprio dublê | opções de falha, `--similares`, confirmação e log |
+| `backend/tests/test_prepare_state.py` | Unit (modificado) | vetores do item e das paráfrases, estados novos | ramos novos |
 | `backend/tests/test_migration_0002.py` | Unit | migration de dados | `upgrade` e `downgrade` |
+| `backend/tests/test_migration_0003.py` | Unit | migration de esquema | `upgrade` e `downgrade` |
 
 **`test_embedding_generator.py`:**
 
@@ -1099,19 +1648,37 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
-| `test_ensure_embeddings_50_pendentes_um_lote` | 50 itens sem vetor | 1 chamada ao gerador com 50 textos normalizados; `save_embedding_batch` chamado 1 vez com 50 pares |
+| `test_ensure_embeddings_50_pendentes_um_lote` | 50 itens sem vetor, sem paráfrases | 1 chamada ao gerador com 50 textos; `save_embedding_batch` chamado 1 vez com 50 pares |
+| `test_ensure_embeddings_com_parafrases_300_textos_tres_lotes` | 50 itens e 250 paráfrases sem vetor, `incluir_parafrases=True` | 3 lotes de 100; o 1º com os 50 textos de item seguidos das paráfrases 1 a 50 por `id`; `save_embedding_batch` 1 vez (50 pares) e `save_parafrase_embedding_batch` 3 vezes (50, 100 e 100 pares) |
+| `test_ensure_embeddings_sem_parafrases_por_padrao` | itens e paráfrases pendentes, sem o argumento | o repositório não é consultado sobre paráfrases; só textos de item vão ao gerador |
 | `test_ensure_embeddings_grava_lote_antes_da_falha` | 150 pendentes, gerador falha no 2º lote | `save_embedding_batch` chamado 1 vez com 100 pares; `APIError` propagada |
-| `test_ensure_embeddings_pendentes_ordenados_por_id` | itens fora de ordem | lote enviado na ordem de `id` |
+| `test_ensure_embeddings_pendentes_ordenados_por_id` | itens e paráfrases fora de ordem | itens por `id`, depois paráfrases por `id` |
 | `test_ensure_embeddings_atribui_em_memoria_sem_marcar_como_alterado` | vetor gravado | `item.embedding` preenchido sem marcar o objeto como alterado |
 | `test_vector_for_usa_gerador_com_o_texto_normalizado` | pergunta | `generate` chamado com `[texto_normalizado]` |
-| `test_pergunta_do_visitante_vai_ao_gerador_sem_resposta` | 1 item pendente e a pergunta do visitante | o lote leva `texto_do_item` do item; `generate` recebe só a pergunta normalizada, sem a resposta de nenhum item |
+| `test_pergunta_do_visitante_vai_ao_gerador_sem_resposta` | 1 item pendente e a pergunta do visitante | o lote leva `texto_do_item` do item; `generate` recebe só a pergunta normalizada |
 | `TestTextoDoItem::test_junta_pergunta_e_resposta_normalizadas` | pergunta e resposta com acento e pontuação | igual a `normalize_text(f"{pergunta} {resposta}")` |
-| `TestTextoDoItem::test_entradas_hostis_com_semente_fixa` | 500 pares de texto hostil gerados com `random.Random(20261205)` (vazios, só pontuação, acentos, espaços e quebras de linha) | igual a pergunta e resposta normalizadas em separado, unidas por um espaço quando as duas existem |
+| `TestTextoDoItem::test_entradas_hostis_com_semente_fixa` | 500 pares de texto hostil gerados com `random.Random(20261205)` | igual a pergunta e resposta normalizadas em separado, unidas por um espaço quando as duas existem |
 | `test_ensure_embeddings_envia_pergunta_e_resposta` | 2 itens pendentes | textos enviados iguais a `texto_do_item` de cada um, na ordem de `id` |
+| `test_ensure_embeddings_envia_parafrase_normalizada` | 1 paráfrase com acento e pontuação | texto enviado igual a `normalize_text(texto)` |
 | `test_fuzzy_usa_limiar_do_construtor` | `FuzzySimilarityService(threshold=0.72)` e score 0,6875 | `None` |
 | `test_fuzzy_sem_argumento_usa_similarity_threshold` | sem argumento | limiar igual a `similarity_threshold` |
 | `test_fallback_429_responde_pelo_fuzzy_e_loga` | primário levanta `RateLimitError` | resultado do fuzzy; log com a mensagem atual |
-| `test_falha_no_lote_de_pergunta_e_resposta_cai_no_fuzzy_com_o_limiar_do_fallback` | o gerador falha no lote de `texto_do_item` | o lote levava `texto_do_item`; a paráfrase com erro de digitação responde pelo fuzzy (score 0,76) e a pergunta fora da base fica abaixo de 0,72; log com a mensagem do fallback |
+| `test_falha_no_lote_de_pergunta_e_resposta_cai_no_fuzzy_com_o_limiar_do_fallback` | o gerador falha no lote de `texto_do_item` | a paráfrase com erro de digitação responde pelo fuzzy (score 0,76) e a pergunta fora da base fica abaixo de 0,72; log do fallback |
+| `TestConfirming::test_classe_de_scores_com_semente_fixa` | 1.000 scores de `random.Random(20261205)` em [0, 1], mais 0,55, 0,5499999, 0,6999999, 0,70 e 0,7000001; primário falso que devolve `None` abaixo de 0,55 | o verificador é chamado se e só se 0,55 ≤ score < 0,70; com score ≥ 0,70, o item volta sem chamada |
+| `TestConfirming::test_sim_devolve_item_nao_devolve_none` | verificador falso com `True` e com `False`, score 0,62 | item com `True`; `None` com `False` |
+| `TestConfirming::test_argumentos_do_verificador` | score 0,62 | `verify` recebe a pergunta como foi digitada, `match.pergunta` e `match.resposta` |
+| `TestConfirming::test_falha_dos_embeddings_cai_no_fuzzy_sem_confirmacao` | montagem de produção com o primário levantando `APIError` | resposta do fuzzy de fallback; verificador não chamado |
+
+**`test_answer_verifier.py`:**
+
+| Test Function | Description | Assertions |
+|---------------|-------------|------------|
+| `test_envia_modelo_temperatura_tokens_e_prompts` | dublê responde `SIM` | 1 requisição a `/v1/chat/completions` com o modelo configurado, `temperature` 0, `max_tokens` 3, papéis `system` e `user`, `PROMPT_SISTEMA` literal e o usuário com a pergunta, a pergunta e a resposta do item |
+| `test_respostas_hostis_com_semente_fixa` | 500 conteúdos gerados com `random.Random(20261205)` (letras, acentos, pontuação, espaços, "SIM." "Sim, responde", "SIMPLES", "NÃO", vazio) mais `"SIM"`, `" sim\n"`, `"NAO"`, `"TALVEZ"` | `True` se e só se `conteúdo.strip().upper() == "SIM"` |
+| `test_conteudo_nulo_ou_sem_choices` | `content` nulo; `choices` vazio | `False` |
+| `test_falhas_da_api_dao_false_e_logam_tipo_e_status` | parametrizado: 429, 401, 403, 404, 500 (com `error.message` = `simulated failure`), desconexão e timeout | `False`; 1 requisição; log WARNING com `Falha na confirmação da resposta, respondendo não encontrei:` seguido de `_motivo_da_falha`; o log nunca contém `simulated failure` |
+| `test_timeout_por_chamada` | dublê com espera maior que o timeout | `False` em menos que a espera; motivo `APITimeoutError` |
+| `test_falha_do_destino_do_log` | handler de log que levanta exceção no `emit`, com a API em 429 | `verify` devolve `False` sem propagar exceção |
 
 **`test_faq_repository.py` (casos novos):**
 
@@ -1119,19 +1686,22 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 |---------------|-------------|------------|
 | `test_save_embedding_batch_executa_update_e_commita` | 2 pares | `session.execute` com UPDATE e 2 conjuntos de parâmetros; `commit` aguardado 1 vez |
 | `test_save_embedding_batch_vazio_nao_toca_sessao` | `[]` | nem `execute` nem `commit` |
-| `test_update_com_resposta_nova_zera_embedding` | mesma pergunta, resposta nova | `item.embedding is None` |
-| `test_update_com_pergunta_nova_zera_embedding` | pergunta nova, mesma resposta | `item.embedding is None` |
-| `test_update_so_de_categoria_e_ativo_mantem_embedding` | mesma pergunta e resposta, categoria e estado ativo novos | `item.embedding` igual ao de antes |
+| `test_save_parafrase_embedding_batch_executa_update_e_commita` | 2 pares | UPDATE em `faq_parafrase` com 2 conjuntos de parâmetros; `commit` 1 vez |
+| `test_update_com_resposta_nova_zera_embedding_e_apaga_parafrases` | mesma pergunta, resposta nova | `item.embedding is None`; DELETE em `faq_parafrase` com o `id` do item, antes do `commit` |
+| `test_update_com_pergunta_nova_zera_embedding_e_apaga_parafrases` | pergunta nova, mesma resposta | idem |
+| `test_update_so_de_categoria_e_ativo_mantem_embedding_e_parafrases` | mesma pergunta e resposta, categoria e estado ativo novos | `item.embedding` igual ao de antes; nenhum DELETE em `faq_parafrase` |
+| `test_busca_considera_parafrases` | SQL compilado de `find_nearest_by_embedding` | `UNION ALL` de `faq_item` e `faq_parafrase`, com `embedding IS NOT NULL` nas duas partes |
 
 **`test_chat_factory.py`:**
 
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
-| `test_fuzzy_usa_similarity_threshold` | `fuzzy`, 0,65 / 0,72 | `FuzzySimilarityService` com limiar 0,65 |
-| `test_embedding_com_chave_usa_fallback_072` | `embedding` com chave | `FallbackSimilarityService` cujo fuzzy tem 0,72 |
-| `test_hybrid_com_chave_usa_fallback_072` | `hybrid` com chave | idem |
-| `test_chave_vazia_nao_cria_cliente_e_usa_fuzzy_072` | `embedding`, chave `""` | `FuzzySimilarityService` com 0,72; `get_openai_client` não chamado |
+| `test_fuzzy_usa_similarity_threshold` | `fuzzy`, 0,65 / 0,72 | `FuzzySimilarityService` com limiar 0,65, sem confirmação |
+| `test_embedding_com_chave_confirma_e_usa_fallback_072` | `embedding` com chave | `FallbackSimilarityService(ConfirmingSimilarityService(Embedding), fuzzy 0,72)`; confirmação com 0,70 |
+| `test_hybrid_com_chave_confirma_e_usa_fallback_072` | `hybrid` com chave | idem com `Hybrid` |
+| `test_chave_vazia_nao_cria_cliente_e_usa_fuzzy_072` | `embedding`, chave `""` | `FuzzySimilarityService` com 0,72; `get_openai_client` e `get_answer_verifier` não chamados |
 | `test_fallback_threshold_configuravel` | `FALLBACK_SIMILARITY_THRESHOLD=0.65` | fuzzy de fallback com 0,65 |
+| `test_direct_answer_threshold_configuravel` | `DIRECT_ANSWER_THRESHOLD=0.80` | camada de confirmação com 0,80 |
 | `test_backend_invalido_levanta_value_error` | `SIMILARITY_BACKEND=xyz` | `ValueError` (sem mudança) |
 
 **`test_main.py` (caso novo):** `test_lifespan_avisa_chave_vazia` (com `embedding` e chave vazia, o log de inicialização contém `OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy`) e `test_lifespan_sem_aviso_com_fuzzy`.
@@ -1140,12 +1710,15 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
-| `test_primeira_execucao_gera_todos` | 50 pendentes | stdout `50 embeddings gerados, 0 já existiam`; código 0 |
-| `test_segunda_execucao_nao_gera` | 50 com vetor | stdout `0 embeddings gerados, 50 já existiam`; gerador não chamado |
+| `test_primeira_execucao_gera_todos` | 50 itens e 250 paráfrases pendentes | stdout `300 embeddings gerados, 0 já existiam`; código 0; 3 requisições de 100 textos |
+| `test_segunda_execucao_nao_gera` | itens e paráfrases com vetor | stdout `0 embeddings gerados, 300 já existiam`; gerador não chamado |
 | `test_sem_chave_sai_com_1` | chave vazia | stderr `OPENAI_API_KEY não definida: nada foi gerado`; código 1; repositório não instanciado |
-| `test_falha_no_meio_mantem_lotes` | 150 pendentes, falha no 2º lote | stderr `100 gerados antes da falha; rode de novo para concluir`; código 1; 1 lote gravado |
+| `test_falha_no_meio_mantem_lotes` | 150 itens pendentes, falha no 2º lote | stderr `100 gerados antes da falha; rode de novo para concluir`; código 1; 1 lote gravado |
 | `test_base_vazia` | 0 itens ativos | stdout `0 embeddings gerados, 0 já existiam` |
-| `test_envia_pergunta_e_resposta` | 2 pendentes | textos enviados ao gerador iguais a `texto_do_item` de cada item |
+| `test_envia_pergunta_e_resposta` | 2 itens pendentes | textos de item enviados iguais a `texto_do_item` |
+| `test_parafrases_de_itens_inativos_ficam_de_fora` | 1 item inativo com 5 paráfrases | nenhum texto dele vai ao gerador; ele não entra em `M` |
+
+**`test_seed_faq.py`:** `test_chaves_sao_as_50_perguntas_do_seed`, `test_cinco_parafrases_por_item_distintas` (250 distintas depois de `normalize_text`, nenhuma igual a uma pergunta do seed), `test_curtas_e_longas` (as 2 primeiras com até 12 palavras, as 3 últimas com pelo menos 14), `test_base_vazia_cria_itens_e_parafrases` (as duas mensagens de D19), `test_base_populada_acrescenta_so_aos_itens_iguais_sem_parafrases` (item com resposta editada e item que já tem paráfrase ficam de fora), `test_segunda_execucao_acrescenta_zero`.
 
 **`test_eval_similarity.py`:**
 
@@ -1156,10 +1729,14 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `test_dataset_inexistente_sai_com_2` | caminho inexistente | stderr `Arquivo de dataset não encontrado: <caminho>`; código 2 |
 | `test_conta_item_errado_por_tipo` | serviço falso com uma resposta errada em `parafrase` e uma resposta em `sem_match` | coluna "Item errado" `1/…` nas duas linhas e no `TOTAL` |
 
-**`test_similarity_datasets.py`:** `test_holdout_tem_30_casos_e_tipos` (20 `parafrase` e 10 `sem_match`), `test_holdout_esperados_existem_no_seed`, `test_holdout_tres_parafrases_por_categoria`, `test_holdout_sem_repetir_gabarito_nem_0412` (comparação por `normalize_text`), `test_holdout_sem_duplicatas`, `test_holdout_nao_repete_perguntas_do_seed`, `test_demo_0412_tem_os_9_casos`. Os testes `test_holdout_*` recebem a fixture `holdout`, parametrizada com os dois arquivos (ids `primeira-rodada` e `segunda-rodada`), e por isso cobrem as duas rodadas com as mesmas regras; `test_segunda_rodada_nao_repete_a_primeira` confere que nenhuma pergunta da segunda rodada é igual, depois de `normalize_text`, a uma da primeira, e a falha mostra só a contagem.
+**`test_similarity_datasets.py`:** os testes `test_holdout_*` (`test_holdout_tem_30_casos_e_tipos`, `test_holdout_esperados_existem_no_seed`, `test_holdout_tres_parafrases_por_categoria`, `test_holdout_sem_repetir_gabarito_nem_0412`, `test_holdout_sem_duplicatas`, `test_holdout_nao_repete_perguntas_do_seed`) recebem a fixture `holdout`, parametrizada com os três arquivos (ids `primeira-rodada`, `segunda-rodada` e `terceira-rodada`); `test_segunda_rodada_nao_repete_a_primeira`; `test_terceira_rodada_nao_repete_rodadas_calibracao_nem_parafrases`; `test_calibracao_formato_e_originalidade` (64 casos, 48 e 16, 8 por categoria, distintos, nenhum igual a paráfrase); `test_revisao_v3_cobre_os_30_casos` (30 linhas na ordem, `tipo` igual ao do arquivo, vereditos finais, nenhuma pergunta do conjunto no registro); `test_demo_0412_tem_os_9_casos`. As falhas dos testes que leem um conjunto inédito mostram só contagens, nunca o texto de uma pergunta.
 
-**`test_migration_0002.py`:** `test_zera_so_os_vetores_dos_itens`, parametrizado com `upgrade` e `downgrade` (com o `op` da migration substituído, o único SQL emitido é `UPDATE faq_item SET embedding = NULL`), e `test_revisao_segue_0001` (`revision == "0002"` e `down_revision == "0001"`).
+**`test_migration_0002.py`:** `test_zera_so_os_vetores_dos_itens`, parametrizado com `upgrade` e `downgrade` (com o `op` da migration substituído, o único SQL emitido é `UPDATE faq_item SET embedding = NULL`), e `test_revisao_segue_0001`.
 
-**`test_openai_embeddings_stub.py`:** `test_responde_vetor_deterministico_1536`, `test_log_registra_input_como_lista`, `test_fail_from_call_com_status_e_codigo`, `test_fail_disconnect_fecha_conexao`.
+**`test_migration_0003.py`:** `test_upgrade_cria_tabela_e_indice` (com o `op` substituído: `create_table("faq_parafrase", ...)` com a FK `ondelete="CASCADE"` e `create_index("ix_faq_parafrase_faq_item_id", ...)`), `test_downgrade_remove_indice_e_tabela` e `test_revisao_segue_0002`.
 
-**Cenários ponta a ponta (orientação):** com o Docker Compose de pé e o dublê no lugar da OpenAI, a primeira pergunta depois de zerar os vetores grava os 50 vetores numa única requisição de itens; com o dublê falhando, o chat responde pelo fuzzy de fallback sem 500. A suíte Playwright atual roda com `SIMILARITY_BACKEND=fuzzy` (`.env.example`) e não muda.
+**`test_openai_embeddings_stub.py`:** `test_responde_vetor_deterministico_1536`, `test_log_registra_input_como_lista`, `test_fail_from_call_com_status_e_codigo`, `test_fail_disconnect_fecha_conexao`, `test_similares_da_o_cosseno_exato` (cosseno com o alvo igual ao programado, até 1e-9), `test_confirmacao_responde_conteudo_configurado`, `test_confirmacao_falha_com_status_e_codigo`, `test_confirmacao_com_espera`, `test_log_separa_endpoints` (`requests()` só embeddings; `confirmations()` só confirmações; `n` por endpoint), `test_fail_from_call_nao_afeta_confirmacao`.
+
+**Zona vermelha (busca e fallback, Regras 1 e 2):** `ConfirmingSimilarityService` (em `similarity_service.py`), `AnswerVerifier`, a busca com paráfrases e a geração pendente mudam o que o avaliador recebe. Os testes cobrem a classe: todos os scores em [0, 1] com semente fixa e as bordas (`TestConfirming::test_classe_de_scores_com_semente_fixa`); todas as respostas do modelo com semente fixa (`test_respostas_hostis_com_semente_fixa`); todos os tipos de falha da API (`test_falhas_da_api_dao_false_e_logam_tipo_e_status`); a falha do destino do log (`test_falha_do_destino_do_log`); e o caminho do fallback sem confirmação. Sem a camada, `test_classe_de_scores_com_semente_fixa` e `test_sim_devolve_item_nao_devolve_none` reprovam (a faixa responde sem verificador); sem o `try` do verificador, `test_falhas_da_api_dao_false_e_logam_tipo_e_status` reprova com a exceção propagada.
+
+**Cenários ponta a ponta (orientação):** com o Docker Compose de pé e o dublê no lugar da OpenAI, a primeira pergunta depois de zerar os vetores grava os 50 vetores de item e os 250 de paráfrase em 3 requisições de lote; com o dublê falhando nos embeddings, o chat responde pelo fuzzy de fallback sem 500; com o dublê falhando na confirmação, a pergunta da faixa recebe "não encontrei" sem 500. A suíte Playwright atual roda com `SIMILARITY_BACKEND=fuzzy` (`.env.example`) e não muda.
