@@ -159,7 +159,9 @@ Todas estão em [.env.example](.env.example).
 | `SIMILARITY_BACKEND` | `fuzzy`, `embedding` ou `hybrid` |
 | `SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) para aceitar uma correspondência. Padrão `0.55`, calibrado para o `embedding`. Com `fuzzy`, use `0.65` |
 | `FALLBACK_SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) do `fuzzy` quando ele atua como fallback de `embedding` ou `hybrid` (OpenAI indisponível ou chave vazia). Padrão `0.72`. O `fuzzy` puro continua usando `SIMILARITY_THRESHOLD` |
-| `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small` |
+| `DIRECT_ANSWER_THRESHOLD` | Score (0 a 1) a partir do qual o chat responde sem confirmação. Padrão `0.70`. Com `embedding` ou `hybrid`, um score entre `SIMILARITY_THRESHOLD` e ele só vira resposta se o modelo de `VERIFICATION_MODEL` confirmar que a resposta do item cobre a pergunta; sem a confirmação, o chat responde "não encontrei" |
+| `VERIFICATION_MODEL` | Modelo da confirmação na faixa intermediária. Padrão `gpt-4.1-mini` |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small`. A chave precisa de acesso a ele e ao modelo de `VERIFICATION_MODEL` |
 | `ADMIN_EMAIL` | Único e-mail autorizado a entrar no painel |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Envio do código OTP. Vazio, o código vai para o log |
 | `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção |
@@ -176,7 +178,7 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 
 - **Backend** (`backend/`): FastAPI como função Python. O `.vercelignore` exclui o `pyproject.toml` para a Vercel instalar a partir do `requirements.txt`.
 - **Frontend** (`frontend/`): Next.js com `rewrites` de `/api/*` para o backend. Navegador e API ficam na mesma origem, então o cookie `httpOnly` funciona sem CORS.
-- **Banco:** integração Neon no projeto do backend. Migrations e seed rodam da máquina local contra o Neon (`alembic upgrade head` e `python -m scripts.seed_faq`). Para não pagar a geração dos vetores na primeira pergunta, rode também `python -m scripts.gerar_embeddings` (de `backend/`): ele gera, em lotes de até 100 textos, o embedding dos itens ativos que ainda não têm e pode ser repetido sem custo (`0 embeddings gerados, 50 já existiam`). O vetor de cada item vem da pergunta seguida da resposta; a migration `0002` zera os vetores gravados antes, que vinham só da pergunta, então rode a pré-geração depois de `alembic upgrade head`. Sem `OPENAI_API_KEY` ele termina com código 1 e não altera o banco. A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
+- **Banco:** integração Neon no projeto do backend. Migrations, seed e pré-geração rodam da máquina local contra o Neon, de `backend/`, nesta ordem: `alembic upgrade head`, `python -m scripts.seed_faq` e `python -m scripts.gerar_embeddings`. O seed cria os 50 itens e as 5 paráfrases de cada um numa base vazia; numa base já populada, ele só acrescenta as paráfrases aos itens iguais aos do seed que ainda não têm nenhuma (`Paráfrases do seed: N acrescentadas.`). A pré-geração evita pagar a geração dos vetores na primeira pergunta: ela gera, em lotes de até 100 textos, o embedding dos itens ativos e das paráfrases deles que ainda não têm e pode ser repetida sem custo (`0 embeddings gerados, 300 já existiam` com o seed). O vetor de cada item vem da pergunta seguida da resposta; a migration `0002` zera os vetores gravados antes, que vinham só da pergunta, então rode a pré-geração depois de `alembic upgrade head`. Sem `OPENAI_API_KEY` ele termina com código 1 e não altera o banco. A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
 
 | Projeto | Variável | Valor |
 |---|---|---|
