@@ -158,6 +158,7 @@ Todas estão em [.env.example](.env.example).
 | `DATABASE_URL` | Conexão assíncrona com o Postgres (já aponta para o serviço do Compose) |
 | `SIMILARITY_BACKEND` | `fuzzy`, `embedding` ou `hybrid` |
 | `SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) para aceitar uma correspondência. Padrão `0.55`, calibrado para o `embedding`. Com `fuzzy`, use `0.65` |
+| `FALLBACK_SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) do `fuzzy` quando ele atua como fallback de `embedding` ou `hybrid` (OpenAI indisponível ou chave vazia). Padrão `0.72`. O `fuzzy` puro continua usando `SIMILARITY_THRESHOLD` |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small` |
 | `ADMIN_EMAIL` | Único e-mail autorizado a entrar no painel |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Envio do código OTP. Vazio, o código vai para o log |
@@ -175,7 +176,7 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 
 - **Backend** (`backend/`): FastAPI como função Python. O `.vercelignore` exclui o `pyproject.toml` para a Vercel instalar a partir do `requirements.txt`.
 - **Frontend** (`frontend/`): Next.js com `rewrites` de `/api/*` para o backend. Navegador e API ficam na mesma origem, então o cookie `httpOnly` funciona sem CORS.
-- **Banco:** integração Neon no projeto do backend. Migrations e seed rodam da máquina local contra o Neon (`alembic upgrade head` e `python -m scripts.seed_faq`). A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
+- **Banco:** integração Neon no projeto do backend. Migrations e seed rodam da máquina local contra o Neon (`alembic upgrade head` e `python -m scripts.seed_faq`). Para não pagar a geração dos vetores na primeira pergunta, rode também `python -m scripts.gerar_embeddings` (de `backend/`): ele gera, em lotes de até 100 textos, o embedding dos itens ativos que ainda não têm e pode ser repetido sem custo (`0 embeddings gerados, 50 já existiam`). Sem `OPENAI_API_KEY` ele termina com código 1 e não altera o banco. A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
 
 | Projeto | Variável | Valor |
 |---|---|---|
