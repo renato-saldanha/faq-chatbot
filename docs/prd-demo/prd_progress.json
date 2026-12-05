@@ -9,11 +9,11 @@
       "wave": 1,
       "dependencies": [],
       "status": "implemented",
-      "cycles": 1,
-      "failure_reason": "awaiting acceptance of MANUAL items: CLI-EVAL-01, CLI-EVAL-02, REPO-HOLDOUT-03, E2E-DEMO-01 (owner-executed); living-doc item REPO-DOCS-01 consolidated in the README, awaiting re-evaluation",
-      "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-04T21-32-44Z.md",
+      "cycles": 2,
+      "failure_reason": "awaiting owner-executed MANUAL items: CLI-EVAL-01 and CLI-EVAL-02 (real OpenAI rounds; CLI-EVAL-02 now uses the second-round holdout after the first round failed at 13/20 with 4 wrong items), REPO-HOLDOUT-03 (depends on that round being recorded) and E2E-DEMO-01 (published demo); all 29 automatable items pass",
+      "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-05T03-05-18Z.md",
       "started_at": "2026-12-04T20:58:35Z",
-      "updated_at": "2026-12-05T00:19:49Z",
+      "updated_at": "2026-12-05T03:17:41Z",
       "completed_at": null
     },
     "F02": {
