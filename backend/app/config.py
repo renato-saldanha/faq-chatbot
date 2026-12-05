@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     similarity_backend: str = "fuzzy"
     similarity_threshold: float = 0.55
+    # Limiar só do fuzzy quando ele atua como fallback de embedding/hybrid (o fuzzy puro usa similarity_threshold).
+    fallback_similarity_threshold: float = 0.72
 
     openai_api_key: str = ""
     openai_model: str = "text-embedding-3-small"

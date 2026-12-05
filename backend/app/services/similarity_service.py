@@ -4,12 +4,14 @@ import unicodedata
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from openai import APIError, AsyncOpenAI
+from openai import APIError
 from rapidfuzz import fuzz
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import get_settings
 from app.models import FaqItem
 from app.repositories.faq_repository import FaqRepository
+from app.services.embedding_generator import EmbeddingBatchGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +45,9 @@ class SimilarityService(ABC):
 class FuzzySimilarityService(SimilarityService):
     """Protótipo A do PRD §5 — comparação léxica via rapidfuzz, sem custo de API externa."""
 
-    def __init__(self) -> None:
-        self._threshold = get_settings().similarity_threshold
+    def __init__(self, threshold: float | None = None) -> None:
+        # None usa SIMILARITY_THRESHOLD; o fuzzy de fallback recebe FALLBACK_SIMILARITY_THRESHOLD pela fábrica.
+        self._threshold = threshold if threshold is not None else get_settings().similarity_threshold
 
     async def vector_for(self, texto: str) -> str:
         return normalize_text(texto)
@@ -87,22 +90,34 @@ class EmbeddingSimilarityService(SimilarityService):
     cosseno é feita no Postgres via pgvector (cosine_distance), não em Python.
     """
 
-    def __init__(self, client: AsyncOpenAI) -> None:
-        self._client = client
-        self._model = get_settings().openai_model
+    def __init__(self, generator: EmbeddingBatchGenerator) -> None:
+        self._generator = generator
         self._threshold = get_settings().similarity_threshold
 
     async def vector_for(self, texto: str) -> list[float]:
-        texto_normalizado = normalize_text(texto)
-        response = await self._client.embeddings.create(model=self._model, input=texto_normalizado)
-        return response.data[0].embedding
+        batch = await self._generator.generate([normalize_text(texto)])
+        return batch.vetores[0]
 
     async def ensure_embeddings(self, itens: list[FaqItem], faq_repository: FaqRepository) -> None:
-        """Calcula e persiste o embedding de cada item que ainda não tem (cache lazy)."""
-        pendentes = [item for item in itens if item.embedding is None]
-        for item in pendentes:
-            item.embedding = await self.vector_for(item.pergunta)
-        await faq_repository.save_embeddings(pendentes)
+        """Gera, em lotes, o embedding dos itens que ainda não têm (cache lazy), gravando cada lote no banco.
+
+        Os pendentes vão ao gerador ordenados por `id`. Cada lote que volta é gravado e atribuído em memória antes
+        de o próximo ser pedido; se um lote falhar, os anteriores já estão no banco e a consulta seguinte retoma
+        só os restantes.
+        """
+        pendentes = sorted((item for item in itens if item.embedding is None), key=lambda item: item.id)
+        if not pendentes:
+            return
+        ids = [item.id for item in pendentes]
+        textos = [normalize_text(item.pergunta) for item in pendentes]
+        posicao = 0
+        async for lote in self._generator.iter_batches(textos):
+            fim = posicao + len(lote.vetores)
+            await faq_repository.save_embedding_batch(list(zip(ids[posicao:fim], lote.vetores, strict=True)))
+            for item, vetor in zip(pendentes[posicao:fim], lote.vetores, strict=True):
+                # Sem marcar o objeto como alterado: o vetor já está no banco.
+                set_committed_value(item, "embedding", vetor)
+            posicao = fim
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         pergunta_normalizada = normalize_text(pergunta)

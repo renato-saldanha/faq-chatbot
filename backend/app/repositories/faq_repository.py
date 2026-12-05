@@ -1,4 +1,7 @@
-from sqlalchemy import select
+from collections.abc import Sequence
+from typing import cast
+
+from sqlalchemy import Table, bindparam, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -54,10 +57,19 @@ class FaqRepository:
         await self._session.commit()
         return True
 
-    async def save_embeddings(self, itens: list[FaqItem]) -> None:
-        """Persiste o `embedding` já atribuído em memória a cada item (não recalcula nada)."""
-        if itens:
-            await self._session.commit()
+    async def save_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
+        """Grava os vetores de um lote (`(faq_item_id, vetor)`) com um UPDATE por id e confirma a transação.
+
+        Um item apagado entre a leitura e a gravação afeta 0 linhas, sem erro; lista vazia não toca o banco.
+        """
+        if not pares:
+            return
+        tabela = cast(Table, FaqItem.__table__)
+        statement = update(tabela).where(tabela.c.id == bindparam("alvo_id")).values(embedding=bindparam("vetor"))
+        await self._session.execute(
+            statement, [{"alvo_id": faq_item_id, "vetor": vetor} for faq_item_id, vetor in pares]
+        )
+        await self._session.commit()
 
     async def find_nearest_by_embedding(
         self, query_vector: list[float], candidate_ids: list[int]
