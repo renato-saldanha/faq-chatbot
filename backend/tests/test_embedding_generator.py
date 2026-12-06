@@ -1,7 +1,9 @@
+import base64
 import copy
 import json
 import math
 import random
+import struct
 import sys
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
@@ -404,8 +406,10 @@ class _ServidorProgramado:
     def __init__(self) -> None:
         self.corpo = b""
         self.tipo: str | None = None
+        self.formatos_pedidos: list[object] = []
 
     def responder(self, request: httpx.Request) -> httpx.Response:
+        self.formatos_pedidos.append(json.loads(request.content).get("encoding_format"))
         cabecalhos = {"content-type": self.tipo} if self.tipo else {}
         return httpx.Response(200, content=self.corpo, headers=cabecalhos)
 
@@ -456,3 +460,128 @@ async def test_resposta_fora_do_formato_nao_leva_o_corpo_na_mensagem() -> None:
         await http.aclose()
 
     assert _SEGREDO_NO_CORPO not in str(erro.value)
+
+
+# Formato real da OpenAI. Com o numpy instalado (o pgvector o traz), o SDK pede `encoding_format=base64` e decodifica
+# cada vetor de float32 em little-endian. Definição: cada `embedding` é uma string base64 de exatamente 1.536 float32
+# finitos. O oráculo decodifica com `base64` estrito e `struct`, sem numpy e sem o código sob teste. Os corpos ficam
+# longe das entradas que o decodificador leniente do SDK aceita e o estrito recusa (caracteres fora do alfabeto).
+
+
+def _base64_de(valores: list[float], formato: str = "f") -> str:
+    return base64.b64encode(struct.pack(f"<{len(valores)}{formato}", *valores)).decode("ascii")
+
+
+def _corpo_base64(embeddings: list[str], ordem: list[int] | None = None) -> dict[str, Any]:
+    indices = ordem if ordem is not None else list(range(len(embeddings)))
+    return {
+        "object": "list",
+        "model": MODELO,
+        "data": [{"object": "embedding", "index": i, "embedding": embeddings[i]} for i in indices],
+        "usage": {"prompt_tokens": len(embeddings), "total_tokens": len(embeddings)},
+    }
+
+
+def _vetor_base64_corrompido(acao: str, rng: random.Random) -> str:
+    valores = [rng.uniform(-1, 1) for _ in range(DIM)]
+    if acao == "um-a-menos":
+        return _base64_de(valores[:-1])
+    if acao == "um-a-mais":
+        return _base64_de(valores + [0.5])
+    if acao in ("nan", "inf", "-inf"):
+        valores[rng.randrange(DIM)] = float(acao)
+        return _base64_de(valores)
+    bruto = struct.pack(f"<{DIM}f", *valores)
+    if acao == "bytes-a-menos":
+        return base64.b64encode(bruto[: -rng.randint(1, 3)]).decode("ascii")
+    if acao == "bytes-a-mais":
+        return base64.b64encode(bruto + bytes(rng.randint(1, 3))).decode("ascii")
+    texto = base64.b64encode(bruto).decode("ascii")
+    if acao == "string-cortada":
+        return texto[: -rng.randint(1, 3)]
+    if acao == "nao-ascii":
+        posicao = rng.randrange(len(texto))
+        return texto[:posicao] + "é" + texto[posicao + 1 :]
+    assert acao == "vazio"
+    return ""
+
+
+_ACOES_BASE64 = [
+    "um-a-menos", "um-a-mais", "nan", "inf", "-inf", "bytes-a-menos", "bytes-a-mais", "string-cortada", "nao-ascii",
+    "vazio",
+]  # fmt: skip
+
+
+def _casos_base64_da_definicao() -> list[dict[str, Any]]:
+    rng = random.Random(_SEMENTE + 1)
+    casos = [
+        _corpo_base64([_base64_de([rng.uniform(-1, 1) for _ in range(DIM)])]),
+        _corpo_base64([_base64_de([rng.uniform(-1, 1) for _ in range(DIM)]) for _ in range(3)], ordem=[2, 0, 1]),
+    ]
+    for acao in _ACOES_BASE64:
+        casos.append(_corpo_base64([_vetor_base64_corrompido(acao, rng)]))
+        validos = [_base64_de([rng.uniform(-1, 1) for _ in range(DIM)]) for _ in range(2)]
+        casos.append(_corpo_base64(validos + [_vetor_base64_corrompido(acao, rng)]))
+    return casos
+
+
+def _caso_base64(rng: random.Random) -> dict[str, Any]:
+    k = rng.randint(1, 3)
+    embeddings = [_base64_de([rng.uniform(-1, 1) for _ in range(DIM)]) for _ in range(k)]
+    if rng.random() < 0.6:
+        embeddings[rng.randrange(k)] = _vetor_base64_corrompido(rng.choice(_ACOES_BASE64), rng)
+    ordem = list(range(k))
+    rng.shuffle(ordem)
+    return _corpo_base64(embeddings, ordem)
+
+
+def _vetores_base64_esperados(corpo: dict[str, Any]) -> list[list[float]] | None:
+    vetores: list[list[float]] = []
+    for dado in sorted(corpo["data"], key=lambda d: d["index"]):
+        try:
+            bruto = base64.b64decode(dado["embedding"], validate=True)
+        except ValueError:  # binascii.Error é subclasse; texto que não é ASCII levanta ValueError
+            return None
+        if len(bruto) != DIM * 4:
+            return None
+        valores = list(struct.unpack(f"<{DIM}f", bruto))
+        if not all(math.isfinite(v) for v in valores):
+            return None
+        vetores.append(valores)
+    return vetores
+
+
+@pytest.mark.asyncio
+async def test_vetores_em_base64_com_semente_fixa() -> None:
+    pytest.importorskip("numpy", reason="sem o numpy, o SDK pede os vetores como floats e não há o caminho do base64")
+    rng = random.Random(_SEMENTE)
+    casos = _casos_base64_da_definicao() + [_caso_base64(rng) for _ in range(200)]
+    validos = sum(_vetores_base64_esperados(corpo) is not None for corpo in casos)
+    assert 40 <= validos <= len(casos) - 100, "a amostra precisa ter corpos dentro e fora do formato"
+
+    servidor = _ServidorProgramado()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(servidor.responder))
+    cliente = AsyncOpenAI(api_key="sk-test-stub", base_url="http://openai.invalid/v1", max_retries=0, http_client=http)
+    gerador = EmbeddingBatchGenerator(cliente, MODELO)
+    divergentes: list[str] = []
+    try:
+        for numero, corpo in enumerate(casos):
+            servidor.corpo, servidor.tipo = json.dumps(corpo).encode(), "application/json"
+            esperado = _vetores_base64_esperados(corpo)
+            try:
+                obtido: object = list(
+                    (await gerador.generate([f"texto {i}" for i in range(len(corpo["data"]))])).vetores
+                )
+            except RespostaForaDoFormato:
+                obtido = None
+            except Exception as exc:  # qualquer outro erro sobe pela busca e vira 500
+                obtido = type(exc).__name__
+            if obtido != esperado:
+                descricao = "fora do formato" if esperado is None else "válido"
+                recebido = obtido if obtido is None or isinstance(obtido, str) else "outros vetores"
+                divergentes.append(f"caso {numero} ({descricao}): {recebido}")
+    finally:
+        await http.aclose()
+
+    assert set(servidor.formatos_pedidos) == {"base64"}, "o SDK precisa pedir os vetores em base64"
+    assert not divergentes, f"{len(divergentes)} de {len(casos)} casos divergem: {divergentes[:8]}"

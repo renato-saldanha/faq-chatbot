@@ -326,24 +326,24 @@ class FallbackSimilarityService(SimilarityService):
         try:
             return await self._primary.vector_for(texto)
         except (APIError, RespostaForaDoFormato) as exc:
-            _registrar_aviso(
-                logger, "Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", _motivo_da_falha(exc)
-            )
-            return await self._fuzzy.vector_for(texto)
+            motivo = _motivo_da_falha(exc)
+        # O aviso sai fora do `except` (ver `_registrar_aviso`).
+        _registrar_aviso(logger, "Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", motivo)
+        return await self._fuzzy.vector_for(texto)
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         try:
             return await self._primary.find_best_match(pergunta, faq_repository)
         except (APIError, RespostaForaDoFormato) as exc:
-            _registrar_aviso(
-                logger, "Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", _motivo_da_falha(exc)
-            )
-            return await self._fuzzy.find_best_match(pergunta, faq_repository)
+            motivo = _motivo_da_falha(exc)
+        # O aviso sai fora do `except` (ver `_registrar_aviso`).
+        _registrar_aviso(logger, "Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", motivo)
+        return await self._fuzzy.find_best_match(pergunta, faq_repository)
 
 
 def _motivo_da_falha(exc: Exception) -> str:
     # Só o tipo e o status, sem a mensagem nem o traceback: a OpenAI devolve na mensagem
-    # a chave mascarada com os últimos caracteres (Regra 22; mesmo padrão de scripts/gerar_embeddings.py).
+    # a chave mascarada com os últimos caracteres (Regra 22). Também usado por scripts/gerar_embeddings.py.
     status = getattr(exc, "status_code", None)
     return f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
 
@@ -351,9 +351,12 @@ def _motivo_da_falha(exc: Exception) -> str:
 def _registrar_aviso(log: logging.Logger, mensagem: str, motivo: str) -> None:
     """Registra o aviso de uma falha da OpenAI sem deixar a falha do destino do log virar erro 500 (Regra 1).
 
-    Se o destino do log falhar, o aviso e a stack dessa falha vão para o último recurso do logging (stderr), que trata
-    as próprias falhas de escrita. A exceção da OpenAI, que está no contexto, fica fora da stack porque a mensagem dela
-    pode trazer a chave mascarada (Regra 22).
+    Chame fora do bloco `except` da falha, só com o motivo (`_motivo_da_falha`). A mensagem da exceção da OpenAI pode
+    trazer a chave mascarada (Regra 22), e os handlers da biblioteca tratam a própria falha de escrita em
+    `Handler.handleError`, que imprime no stderr a stack dessa falha com a exceção que estava sendo tratada.
+
+    Se o destino do log levantar a falha para fora, o aviso e a stack dessa falha vão para o último recurso do logging
+    (stderr), que trata as próprias falhas de escrita, sem nenhuma exceção anterior no contexto.
     """
     try:
         log.warning(mensagem, motivo)

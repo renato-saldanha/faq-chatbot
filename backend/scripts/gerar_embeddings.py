@@ -5,8 +5,8 @@ Uso (de backend/):
 
 Lê OPENAI_API_KEY, OPENAI_MODEL, DATABASE_URL e, se presente, OPENAI_BASE_URL. Não depende de SIMILARITY_BACKEND.
 Os itens vão primeiro, por `id`, e as paráfrases depois, nos mesmos lotes. Cada lote de até 100 textos é gravado
-assim que volta; se a API falhar no meio, os lotes concluídos continuam no banco e uma nova execução conclui só os
-pendentes.
+assim que volta; se a API falhar no meio ou responder fora do formato dela, os lotes concluídos continuam no banco e
+uma nova execução conclui só os pendentes.
 
 Saída: `N embeddings gerados, M já existiam` (stdout, código 0); `OPENAI_API_KEY não definida: nada foi gerado` ou
 `N gerados antes da falha; rode de novo para concluir` (stderr, código 1).
@@ -21,7 +21,8 @@ from app.api._deps import get_embedding_generator
 from app.config import get_settings
 from app.db import async_session_maker
 from app.repositories.faq_repository import FaqRepository
-from app.services.similarity_service import gravar_lote, vetores_pendentes
+from app.services.embedding_generator import RespostaForaDoFormato
+from app.services.similarity_service import _motivo_da_falha, gravar_lote, vetores_pendentes
 
 
 async def run() -> int:
@@ -45,11 +46,9 @@ async def run() -> int:
                 fim = gerados + len(lote.vetores)
                 await gravar_lote(repository, pendentes[gerados:fim], lote.vetores)
                 gerados = fim
-        except APIError as exc:
+        except (APIError, RespostaForaDoFormato) as exc:
             print(f"{gerados} gerados antes da falha; rode de novo para concluir", file=sys.stderr)
-            status = getattr(exc, "status_code", None)
-            motivo = f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
-            print(f"Motivo: {motivo}", file=sys.stderr)
+            print(f"Motivo: {_motivo_da_falha(exc)}", file=sys.stderr)
             return 1
 
     print(f"{gerados} embeddings gerados, {existentes} já existiam")

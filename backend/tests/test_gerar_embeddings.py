@@ -1,7 +1,9 @@
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from openai import AsyncOpenAI
 
@@ -169,6 +171,67 @@ async def test_falha_http_informa_o_status_sem_a_mensagem_da_api(
     assert "0 gerados antes da falha; rode de novo para concluir" in erro
     assert "Motivo: RateLimitError (HTTP 429)" in erro
     assert "simulated failure" not in erro
+
+
+_SEGREDO_NO_CORPO = "sk-proj-sintetico-do-corpo"
+
+
+def _corpo_de_embeddings(quantidade: int, dimensao: int = 1536) -> dict[str, Any]:
+    return {
+        "object": "list",
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        "data": [{"object": "embedding", "index": i, "embedding": [0.01] * dimensao} for i in range(quantidade)],
+    }
+
+
+def _resposta_fora_do_formato(tipo: str, quantidade: int) -> httpx.Response:
+    """Resposta HTTP 200 fora do formato da API, como a de um proxy ou gateway, com um segredo sintético no corpo."""
+    if tipo == "html":
+        html = f"<html><body>502 Bad Gateway {_SEGREDO_NO_CORPO}</body></html>"
+        return httpx.Response(200, content=html.encode(), headers={"content-type": "text/html"})
+    if tipo == "json-quebrado":
+        corpo = '{"data": [' + _SEGREDO_NO_CORPO
+        return httpx.Response(200, content=corpo.encode(), headers={"content-type": "application/json"})
+    return httpx.Response(200, json=_corpo_de_embeddings(quantidade, dimensao=1535))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tipo", ["html", "json-quebrado", "vetor-curto"])
+async def test_resposta_fora_do_formato_mantem_lotes_e_informa_o_tipo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tipo: str
+) -> None:
+    lotes: list[int] = []
+
+    def responder(requisicao: httpx.Request) -> httpx.Response:
+        quantidade = len(json.loads(requisicao.content)["input"])
+        lotes.append(quantidade)
+        if len(lotes) == 1:
+            return httpx.Response(200, json=_corpo_de_embeddings(quantidade))
+        return _resposta_fora_do_formato(tipo, quantidade)
+
+    itens = [_item(i, f"Pergunta número {i}?") for i in range(1, 151)]
+    _, repositorio = _preparar(monkeypatch, itens)
+    cliente = AsyncOpenAI(
+        api_key="sk-test-stub",
+        base_url="http://openai.invalid/v1",
+        max_retries=0,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(responder)),
+    )
+    gerador = EmbeddingBatchGenerator(cliente, "text-embedding-3-small")
+    monkeypatch.setattr(gerar_embeddings, "get_embedding_generator", lambda: gerador)
+
+    codigo = await gerar_embeddings.run()
+
+    captura = capsys.readouterr()
+    assert codigo == 1
+    assert lotes == [100, 50]
+    assert "100 gerados antes da falha; rode de novo para concluir" in captura.err
+    assert "Motivo: RespostaForaDoFormato" in captura.err
+    assert _SEGREDO_NO_CORPO not in captura.err
+    assert captura.out == ""
+    repositorio.save_embedding_batch.assert_awaited_once()
+    assert len(repositorio.save_embedding_batch.await_args.args[0]) == 100
 
 
 @pytest.mark.asyncio

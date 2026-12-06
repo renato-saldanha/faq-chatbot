@@ -1,3 +1,4 @@
+import io
 import logging
 import random
 from collections.abc import AsyncIterator, Sequence
@@ -732,6 +733,33 @@ class TestFallbackSimilarityServiceFindBestMatch:
         assert f"Falha na API OpenAI em {metodo}, usando fallback fuzzy: {motivo} (o destino do log falhou)" in saida
         assert "WXYZ" not in saida
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("metodo", ["find_best_match", "vector_for"])
+    @pytest.mark.parametrize("falha", ["chave-invalida", "fora-do-formato"])
+    @pytest.mark.parametrize("destino", ["stream-oserror", "stream-valueerror", "stream-brokenpipe", "formatador"])
+    async def test_destino_que_engole_a_falha_nao_leva_a_mensagem_da_api_ao_stderr(
+        self, metodo: str, falha: str, destino: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Os handlers da biblioteca não deixam a falha de escrita escapar do `emit`: chamam `Handler.handleError`,
+        # que imprime no stderr a stack dessa falha com o contexto dela. O segredo sintético está na mensagem da
+        # exceção da API ou na causa da `RespostaForaDoFormato` (Regra 22).
+        primary = AsyncMock()
+        getattr(primary, metodo).side_effect = _falha_com_segredo(falha)
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+        logger = logging.getLogger("app.services.similarity_service")
+        handler = _destino_que_engole_a_falha(destino)
+        logger.addHandler(handler)
+        try:
+            resultado = await _chamar_o_fallback(service, metodo)
+        finally:
+            logger.removeHandler(handler)
+
+        _confere_a_resposta_do_fuzzy(metodo, resultado)
+        saida = capsys.readouterr().err
+        assert "--- Logging error ---" in saida
+        assert _MOTIVO_DA_FALHA[falha] in saida
+        assert "WXYZ" not in saida
+
 
 class _HandlerQueFalha(logging.Handler):
     """Destino do log que falha ao escrever, com o erro programado."""
@@ -742,6 +770,73 @@ class _HandlerQueFalha(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         raise self.erro
+
+
+class _StreamQueFalha(io.StringIO):
+    """Stream que falha a cada escrita, com o erro programado."""
+
+    def __init__(self, erro: Exception) -> None:
+        super().__init__()
+        self.erro = erro
+
+    def write(self, s: str) -> int:
+        raise self.erro
+
+
+class _FormatadorQueFalha(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        raise ValueError("formatador quebrado")
+
+
+def _destino_que_engole_a_falha(destino: str) -> logging.Handler:
+    """Um `StreamHandler` cuja escrita ou formatação falha: a falha vai para `handleError`, que não levanta."""
+    if destino == "formatador":
+        handler = logging.StreamHandler(io.StringIO())
+        handler.setFormatter(_FormatadorQueFalha())
+        return handler
+    erros: dict[str, Exception] = {
+        "stream-oserror": OSError(28, "sem espaço no disco"),
+        "stream-valueerror": ValueError("I/O operation on closed file"),
+        "stream-brokenpipe": BrokenPipeError(32, "pipe quebrado"),
+    }
+    return logging.StreamHandler(_StreamQueFalha(erros[destino]))
+
+
+_MOTIVO_DA_FALHA = {"chave-invalida": "AuthenticationError (HTTP 401)", "fora-do-formato": "RespostaForaDoFormato"}
+
+
+def _falha_com_segredo(falha: str) -> Exception:
+    if falha == "chave-invalida":
+        return _erro_de_chave_invalida()
+    erro = RespostaForaDoFormato("a leitura da resposta falhou com ValueError")
+    erro.__cause__ = ValueError("corpo da resposta: sk-test-********WXYZ")
+    return erro
+
+
+@pytest.mark.parametrize(
+    "erro_do_destino",
+    [RuntimeError("destino fora do ar"), OSError(28, "sem espaço no disco"), ValueError("arquivo fechado")],
+    ids=["runtime", "oserror", "valueerror"],
+)
+def test_registrar_aviso_chamado_num_except_nao_leva_a_excecao_tratada_ao_stderr(
+    erro_do_destino: Exception, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Contrato do ajudante: a stack da falha do destino vai ao último recurso sem nenhuma exceção anterior no
+    # contexto, mesmo se quem chama ainda estiver tratando a falha da API (Regra 22).
+    logger = logging.getLogger("tests.registrar_aviso")
+    handler = _HandlerQueFalha(erro_do_destino)
+    logger.addHandler(handler)
+    try:
+        try:
+            raise _erro_de_chave_invalida()
+        except AuthenticationError:
+            similarity_service._registrar_aviso(logger, "Aviso de teste: %s", "AuthenticationError (HTTP 401)")
+    finally:
+        logger.removeHandler(handler)
+
+    saida = capsys.readouterr().err
+    assert "Aviso de teste: AuthenticationError (HTTP 401) (o destino do log falhou)" in saida
+    assert "WXYZ" not in saida
 
 
 PERGUNTA_COM_ERRO_DE_DIGITACAO = "Como recupero minha cenha?"

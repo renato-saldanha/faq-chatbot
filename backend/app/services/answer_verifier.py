@@ -61,11 +61,14 @@ class AnswerVerifier:
             conteudo = _conteudo_da_resposta(resposta)
         except (APIError, RespostaForaDoFormato) as exc:
             # Só o tipo e o status (`_motivo_da_falha`): a mensagem da API pode trazer a chave mascarada (Regra 22).
-            _registrar_aviso(logger, MENSAGEM_DE_FALHA, _motivo_da_falha(exc))
-            return False
-        texto = conteudo.strip()
-        # `isascii`: o `upper()` do Unicode leva "ſ" (U+017F) a "S" e "ı" (U+0131) a "I", e só o SIM confirma.
-        return texto.isascii() and texto.upper() == RESPOSTA_QUE_CONFIRMA
+            motivo = _motivo_da_falha(exc)
+        else:
+            texto = conteudo.strip()
+            # `isascii`: o `upper()` do Unicode leva "ſ" (U+017F) a "S" e "ı" (U+0131) a "I", e só o SIM confirma.
+            return texto.isascii() and texto.upper() == RESPOSTA_QUE_CONFIRMA
+        # O aviso sai fora do `except` (ver `_registrar_aviso`).
+        _registrar_aviso(logger, MENSAGEM_DE_FALHA, motivo)
+        return False
 
 
 def _conteudo_da_resposta(resposta: object) -> str:

@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import logging
 import random
@@ -251,6 +252,78 @@ async def test_falha_do_destino_do_log(stub_factory, capsys: pytest.CaptureFixtu
     erro = capsys.readouterr().err
     assert f"{MENSAGEM_DE_FALHA} RateLimitError (HTTP 429)" in erro
     assert "simulated failure" not in erro
+
+
+class _ClienteQueLevanta:
+    """Cliente da OpenAI escrito à mão cuja chamada levanta o erro programado."""
+
+    def __init__(self, erro: Exception) -> None:
+        self.erro = erro
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    async def _create(self, **kwargs: Any) -> Any:
+        raise self.erro
+
+
+class _StreamQueFalha(io.StringIO):
+    """Stream que falha a cada escrita, com o erro programado."""
+
+    def __init__(self, erro: Exception) -> None:
+        super().__init__()
+        self.erro = erro
+
+    def write(self, s: str) -> int:
+        raise self.erro
+
+
+class _FormatadorQueFalha(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        raise ValueError("formatador quebrado")
+
+
+def _destino_que_engole_a_falha(destino: str) -> logging.Handler:
+    """Um `StreamHandler` cuja escrita ou formatação falha: a falha vai para `handleError`, que não levanta."""
+    if destino == "formatador":
+        handler = logging.StreamHandler(io.StringIO())
+        handler.setFormatter(_FormatadorQueFalha())
+        return handler
+    erros: dict[str, Exception] = {
+        "stream-oserror": OSError(28, "sem espaço no disco"),
+        "stream-valueerror": ValueError("I/O operation on closed file"),
+        "stream-brokenpipe": BrokenPipeError(32, "pipe quebrado"),
+    }
+    return logging.StreamHandler(_StreamQueFalha(erros[destino]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("falha", ["api-401", "leitura-com-segredo"])
+@pytest.mark.parametrize("destino", ["stream-oserror", "stream-valueerror", "stream-brokenpipe", "formatador"])
+async def test_destino_que_engole_a_falha_nao_leva_a_mensagem_da_api_ao_stderr(
+    stub_factory, falha: str, destino: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Os handlers da biblioteca não deixam a falha de escrita escapar do `emit`: chamam `Handler.handleError`, que
+    # imprime no stderr a stack dessa falha com o contexto dela. O segredo sintético está na mensagem da API ou na
+    # causa da `RespostaForaDoFormato` (Regra 22).
+    if falha == "api-401":
+        stub = stub_factory(confirm_fail_status=401, confirm_fail_code="invalid_api_key")
+        verificador = AnswerVerifier(_cliente_real(stub.base_url), MODELO)
+        motivo, segredo = "AuthenticationError (HTTP 401)", "simulated failure"
+    else:
+        cliente = _ClienteQueLevanta(ValueError(f"corpo da resposta: {_SEGREDO_NO_CORPO}"))
+        verificador = AnswerVerifier(cliente, MODELO)  # type: ignore[arg-type]
+        motivo, segredo = "RespostaForaDoFormato", _SEGREDO_NO_CORPO
+    logger = logging.getLogger(answer_verifier.__name__)
+    handler = _destino_que_engole_a_falha(destino)
+    logger.addHandler(handler)
+    try:
+        assert await verificador.verify(PERGUNTA, ITEM, RESPOSTA) is False
+    finally:
+        logger.removeHandler(handler)
+
+    erro = capsys.readouterr().err
+    assert "--- Logging error ---" in erro
+    assert motivo in erro
+    assert segredo not in erro
 
 
 # Corpo de resposta fora do formato da API (Regra 1). Um proxy ou gateway pode responder HTTP 200 com uma página HTML
