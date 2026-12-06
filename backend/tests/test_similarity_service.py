@@ -13,7 +13,12 @@ from sqlalchemy.orm import make_transient_to_detached
 
 from app.models import Categoria, FaqItem, FaqParafrase
 from app.services import similarity_service
-from app.services.embedding_generator import BATCH_SIZE, EmbeddingBatch, EmbeddingBatchGenerator
+from app.services.embedding_generator import (
+    BATCH_SIZE,
+    EmbeddingBatch,
+    EmbeddingBatchGenerator,
+    RespostaForaDoFormato,
+)
 from app.services.similarity_service import (
     ConfirmingSimilarityService,
     EmbeddingSimilarityService,
@@ -677,6 +682,85 @@ class TestFallbackSimilarityServiceFindBestMatch:
 
         assert "AuthenticationError (HTTP 401)" in caplog.text
         assert "WXYZ" not in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("metodo", ["find_best_match", "vector_for"])
+    async def test_resposta_fora_do_formato_cai_no_fuzzy_e_loga_o_tipo(
+        self, metodo: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        primary = AsyncMock()
+        getattr(primary, metodo).side_effect = RespostaForaDoFormato("corpo fora do formato")
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+
+        with caplog.at_level(logging.WARNING, logger="app.services.similarity_service"):
+            resultado = await _chamar_o_fallback(service, metodo)
+
+        _confere_a_resposta_do_fuzzy(metodo, resultado)
+        assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+            f"Falha na API OpenAI em {metodo}, usando fallback fuzzy: RespostaForaDoFormato"
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("metodo", ["find_best_match", "vector_for"])
+    @pytest.mark.parametrize("falha", ["chave-invalida", "fora-do-formato"])
+    @pytest.mark.parametrize(
+        "erro_do_destino",
+        [RuntimeError("destino fora do ar"), OSError(28, "sem espaço no disco"), ValueError("arquivo fechado")],
+        ids=["runtime", "oserror", "valueerror"],
+    )
+    async def test_falha_do_destino_do_log_ainda_responde_pelo_fuzzy(
+        self, metodo: str, falha: str, erro_do_destino: Exception, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        primary = AsyncMock()
+        if falha == "chave-invalida":
+            getattr(primary, metodo).side_effect = _erro_de_chave_invalida()
+            motivo = "AuthenticationError (HTTP 401)"
+        else:
+            getattr(primary, metodo).side_effect = RespostaForaDoFormato("corpo fora do formato")
+            motivo = "RespostaForaDoFormato"
+        service = FallbackSimilarityService(primary, FuzzySimilarityService(threshold=0.72))
+        logger = logging.getLogger("app.services.similarity_service")
+        handler = _HandlerQueFalha(erro_do_destino)
+        logger.addHandler(handler)
+        try:
+            resultado = await _chamar_o_fallback(service, metodo)
+        finally:
+            logger.removeHandler(handler)
+
+        _confere_a_resposta_do_fuzzy(metodo, resultado)
+        saida = capsys.readouterr().err
+        assert f"Falha na API OpenAI em {metodo}, usando fallback fuzzy: {motivo} (o destino do log falhou)" in saida
+        assert "WXYZ" not in saida
+
+
+class _HandlerQueFalha(logging.Handler):
+    """Destino do log que falha ao escrever, com o erro programado."""
+
+    def __init__(self, erro: Exception) -> None:
+        super().__init__()
+        self.erro = erro
+
+    def emit(self, record: logging.LogRecord) -> None:
+        raise self.erro
+
+
+PERGUNTA_COM_ERRO_DE_DIGITACAO = "Como recupero minha cenha?"
+
+
+async def _chamar_o_fallback(service: FallbackSimilarityService, metodo: str) -> object:
+    if metodo == "vector_for":
+        return await service.vector_for(PERGUNTA_COM_ERRO_DE_DIGITACAO)
+    item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")
+    return await service.find_best_match(PERGUNTA_COM_ERRO_DE_DIGITACAO, _make_faq_repository([item]))
+
+
+def _confere_a_resposta_do_fuzzy(metodo: str, resultado: object) -> None:
+    if metodo == "vector_for":
+        assert resultado == normalize_text(PERGUNTA_COM_ERRO_DE_DIGITACAO)
+        return
+    assert isinstance(resultado, MatchResult)
+    assert resultado.faq_item_id == 1
+    assert resultado.score == pytest.approx(0.76)
 
 
 LIMIAR_DA_BUSCA = 0.55

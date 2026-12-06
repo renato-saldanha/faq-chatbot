@@ -1,12 +1,23 @@
+import copy
+import json
+import math
+import random
+import sys
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
-from openai import APIError
+from openai import APIError, AsyncOpenAI
 
-from app.services.embedding_generator import BATCH_SIZE, EmbeddingBatch, EmbeddingBatchGenerator
+from app.services.embedding_generator import (
+    BATCH_SIZE,
+    EmbeddingBatch,
+    EmbeddingBatchGenerator,
+    RespostaForaDoFormato,
+)
 
 MODELO = "text-embedding-3-small"
 DIM = 1536
@@ -213,3 +224,235 @@ async def test_fabrica_sem_novas_tentativas(stub_factory, monkeypatch: pytest.Mo
         await gerador.generate(["a"])
 
     assert len(stub.requests()) == 1
+
+
+# Corpo de resposta fora do formato da API (Regra 1). Um proxy ou gateway pode responder HTTP 200 com uma página HTML
+# ou com JSON de outro formato, e o SDK não valida o corpo: devolve o texto, levanta um erro de leitura ou monta um
+# objeto incompleto. O gerador tem de transformar isso em RespostaForaDoFormato, que a busca trata como falha da API e
+# responde pelo fuzzy, em vez de deixar o erro virar 500 adiante, ao ler, gravar ou comparar o vetor.
+
+_SEMENTE = 20261205
+_SEGREDO_NO_CORPO = "sk-proj-sintetico-do-corpo"
+
+
+def _corpo_valido(k: int, rng: random.Random) -> dict[str, Any]:
+    return {
+        "object": "list",
+        "model": MODELO,
+        "data": [
+            {"object": "embedding", "index": i, "embedding": [round(rng.uniform(-1, 1), 3)] + [0.0] * (DIM - 1)}
+            for i in range(k)
+        ],
+        "usage": {"prompt_tokens": k, "total_tokens": k},
+    }
+
+
+def _corromper(corpo: dict[str, Any], k: int, rng: random.Random) -> object:
+    """Uma alteração do corpo: a maioria o tira do formato; embaralhar e acrescentar campos o mantêm válido."""
+    dados = corpo.get("data")
+    elementos = [d for d in dados if isinstance(d, dict)] if isinstance(dados, list) else []
+    opcao = rng.randrange(10)
+    if opcao == 0:
+        return rng.choice([None, 7, "ok", [], [copy.deepcopy(corpo)], {"error": {"message": _SEGREDO_NO_CORPO}}])
+    if opcao == 1:
+        corpo.pop("data", None)
+    elif opcao == 2:
+        corpo["data"] = rng.choice([None, "x", {"0": 1}, 3])
+    elif opcao == 3 and isinstance(dados, list):
+        if dados and rng.random() < 0.5:
+            dados.pop()
+        else:
+            dados.append(copy.deepcopy(elementos[0]) if elementos else {})
+    elif opcao == 4 and isinstance(dados, list) and dados:
+        dados[rng.randrange(len(dados))] = rng.choice([None, 1, "x", [0.1]])
+    elif opcao == 5 and elementos:
+        alvo = rng.choice(elementos)
+        if rng.random() < 0.2:
+            alvo.pop("index", None)
+        else:
+            alvo["index"] = rng.choice(["0", True, 0.0, -1, k, None, rng.randrange(k)])
+    elif opcao == 6 and elementos:
+        alvo = rng.choice(elementos)
+        atual = alvo.get("embedding")
+        vetor: list[Any] = atual if isinstance(atual, list) else [0.0] * DIM
+        if rng.random() < 0.2:
+            alvo.pop("embedding", None)
+        else:
+            alvo["embedding"] = rng.choice([None, "0.5", {"x": 1}, [], vetor[:-1], vetor + [0.0]])
+    elif opcao == 7 and elementos:
+        alvo = rng.choice(elementos)
+        if isinstance(alvo.get("embedding"), list) and alvo["embedding"]:
+            posicao = rng.randrange(len(alvo["embedding"]))
+            alvo["embedding"][posicao] = rng.choice(
+                [None, "0.5", [0.1], {"x": 1}, math.nan, math.inf, -math.inf, 10**400]
+            )
+    elif opcao == 8 and isinstance(dados, list):
+        rng.shuffle(dados)
+    elif opcao == 9:
+        corpo["extra"] = {"campo": "novo"}
+        for elemento in elementos:
+            elemento["outro"] = 1
+    return corpo
+
+
+def _caso(rng: random.Random) -> tuple[int, bytes, str | None]:
+    """Quantidade de textos do lote, corpo da resposta e Content-Type (None: sem o cabeçalho)."""
+    k = rng.randint(1, 3)
+    tipo = rng.choices(["json", "html", "texto", "truncado", "profundo", "vazio"], weights=[20, 1, 1, 1, 1, 1])[0]
+    if tipo == "html":
+        return k, f"<html><body>502 Bad Gateway {_SEGREDO_NO_CORPO}</body></html>".encode(), "text/html"
+    if tipo == "texto":
+        return k, b"OK", "text/plain"
+    if tipo == "truncado":
+        return k, json.dumps(_corpo_valido(k, rng)).encode()[:-7], "application/json"
+    if tipo == "profundo":
+        return k, b"[" * 100_000 + b"]" * 100_000, "application/json"
+    if tipo == "vazio":
+        return k, b"", "application/json"
+    corpo: object = _corpo_valido(k, rng)
+    for _ in range(rng.choice([0, 1, 1, 2])):
+        if isinstance(corpo, dict):
+            corpo = _corromper(corpo, k, rng)
+    cabecalho = rng.choice(["application/json", "application/json; charset=utf-8", "text/html", None])
+    return k, json.dumps(corpo).encode(), cabecalho
+
+
+def _numero_finito(valor: object) -> bool:
+    if type(valor) is float:
+        return math.isfinite(valor)
+    return type(valor) is int and abs(valor) <= sys.float_info.max
+
+
+def _vetores_esperados(corpo: bytes, k: int) -> list[list[float]] | None:
+    """Oráculo, do corpo bruto e da definição do formato: os vetores na ordem dos índices, ou None fora do formato."""
+    try:
+        bruto = json.loads(corpo)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(bruto, dict) or not isinstance(bruto.get("data"), list) or len(bruto["data"]) != k:
+        return None
+    por_indice: dict[int, list[float]] = {}
+    for dado in bruto["data"]:
+        if not isinstance(dado, dict):
+            return None
+        indice, vetor = dado.get("index"), dado.get("embedding")
+        if type(indice) is not int or not 0 <= indice < k or indice in por_indice:
+            return None
+        if not isinstance(vetor, list) or len(vetor) != DIM or not all(_numero_finito(v) for v in vetor):
+            return None
+        por_indice[indice] = vetor
+    return [por_indice[i] for i in range(k)]
+
+
+def _casos_da_definicao() -> list[tuple[int, bytes, str | None]]:
+    """Cada caso da definição do formato, para 1 e 3 textos: o corpo fora do formato em cada nível e as variações
+    que continuam válidas (ordem embaralhada, campos a mais, Content-Type de HTML ou ausente com corpo JSON)."""
+    rng = random.Random(_SEMENTE)
+    html = f"<html><body>502 Bad Gateway {_SEGREDO_NO_CORPO}</body></html>".encode()
+    casos: list[tuple[int, bytes, str | None]] = []
+    for k in (1, 3):
+        valido = _corpo_valido(k, rng)
+        bruto = json.dumps(valido).encode()
+        casos += [
+            (k, html, "text/html"),
+            (k, b"OK", "text/plain"),
+            (k, bruto[:-7], "application/json"),
+            (k, b"", "application/json"),
+            (k, b"[" * 100_000 + b"]" * 100_000, "application/json"),
+        ]
+        corpos: list[object] = [None, 7, "ok", [], [valido], {"error": {"message": _SEGREDO_NO_CORPO}}]
+
+        def alterado(alterar: Any, valido: dict[str, Any] = valido) -> dict[str, Any]:
+            corpo = copy.deepcopy(valido)
+            alterar(corpo)
+            return corpo
+
+        corpos.append(alterado(lambda c: c.pop("data")))
+        corpos += [alterado(lambda c, v=v: c.update(data=v)) for v in (None, "x", {"0": 1}, 3)]
+        corpos.append(alterado(lambda c: c["data"].pop()))
+        corpos.append(alterado(lambda c: c["data"].append(copy.deepcopy(c["data"][0]))))
+        corpos += [alterado(lambda c, v=v: c["data"].__setitem__(0, v)) for v in (None, 1, "x", [0.1])]
+        corpos.append(alterado(lambda c: c["data"][0].pop("index")))
+        corpos += [alterado(lambda c, v=v: c["data"][0].update(index=v)) for v in ("0", True, 0.0, -1, k, None)]
+        if k > 1:
+            corpos.append(alterado(lambda c: c["data"][1].update(index=0)))
+            corpos.append(alterado(lambda c: c["data"][k - 1].update(index=k)))
+        corpos.append(alterado(lambda c: c["data"][0].pop("embedding")))
+        corpos += [
+            alterado(lambda c, v=v: c["data"][0].update(embedding=v))
+            for v in (None, "0.5", {"x": 1}, [], [0.0] * (DIM - 1), [0.0] * (DIM + 1))
+        ]
+        corpos += [
+            alterado(lambda c, v=v: c["data"][0]["embedding"].__setitem__(DIM // 2, v))
+            for v in (None, "0.5", [0.1], {"x": 1}, math.nan, math.inf, -math.inf, 10**400)
+        ]
+        casos += [(k, json.dumps(corpo).encode(), "application/json") for corpo in corpos]
+        embaralhado = alterado(lambda c: c["data"].reverse())
+        a_mais = alterado(lambda c: (c.update(extra={"campo": "novo"}), c["data"][0].update(outro=1)))
+        casos += [
+            (k, json.dumps(embaralhado).encode(), "application/json"),
+            (k, json.dumps(a_mais).encode(), "application/json; charset=utf-8"),
+            (k, bruto, "text/html"),
+            (k, bruto, None),
+        ]
+    return casos
+
+
+class _ServidorProgramado:
+    """Dublê da rede para o SDK real: responde HTTP 200 com o corpo e o Content-Type programados."""
+
+    def __init__(self) -> None:
+        self.corpo = b""
+        self.tipo: str | None = None
+
+    def responder(self, request: httpx.Request) -> httpx.Response:
+        cabecalhos = {"content-type": self.tipo} if self.tipo else {}
+        return httpx.Response(200, content=self.corpo, headers=cabecalhos)
+
+
+@pytest.mark.asyncio
+async def test_corpos_fora_do_formato_com_semente_fixa() -> None:
+    rng = random.Random(_SEMENTE)
+    casos = _casos_da_definicao() + [_caso(rng) for _ in range(200)]
+    validos = sum(_vetores_esperados(corpo, k) is not None for k, corpo, _ in casos)
+    assert 40 <= validos <= len(casos) - 100, "a amostra precisa ter corpos dentro e fora do formato"
+
+    servidor = _ServidorProgramado()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(servidor.responder))
+    cliente = AsyncOpenAI(api_key="sk-test-stub", base_url="http://openai.invalid/v1", max_retries=0, http_client=http)
+    gerador = EmbeddingBatchGenerator(cliente, MODELO)
+    divergentes: list[str] = []
+    try:
+        for numero, (k, corpo, tipo) in enumerate(casos):
+            servidor.corpo, servidor.tipo = corpo, tipo
+            esperado = _vetores_esperados(corpo, k)
+            try:
+                obtido: object = list((await gerador.generate([f"texto {i}" for i in range(k)])).vetores)
+            except RespostaForaDoFormato:
+                obtido = None
+            except Exception as exc:  # qualquer outro erro sobe pela busca e vira 500
+                obtido = type(exc).__name__
+            if obtido != esperado:
+                descricao = "fora do formato" if esperado is None else "válido"
+                recebido = obtido if obtido is None or isinstance(obtido, str) else "outros vetores"
+                divergentes.append(f"caso {numero} ({descricao}, {tipo}): {recebido}")
+    finally:
+        await http.aclose()
+
+    assert not divergentes, f"{len(divergentes)} de {len(casos)} casos divergem: {divergentes[:8]}"
+
+
+@pytest.mark.asyncio
+async def test_resposta_fora_do_formato_nao_leva_o_corpo_na_mensagem() -> None:
+    servidor = _ServidorProgramado()
+    servidor.corpo = f"<html><body>{_SEGREDO_NO_CORPO}</body></html>".encode()
+    servidor.tipo = "text/html"
+    http = httpx.AsyncClient(transport=httpx.MockTransport(servidor.responder))
+    cliente = AsyncOpenAI(api_key="sk-test-stub", base_url="http://openai.invalid/v1", max_retries=0, http_client=http)
+    try:
+        with pytest.raises(RespostaForaDoFormato) as erro:
+            await EmbeddingBatchGenerator(cliente, MODELO).generate(["texto"])
+    finally:
+        await http.aclose()
+
+    assert _SEGREDO_NO_CORPO not in str(erro.value)

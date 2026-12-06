@@ -1,5 +1,8 @@
+import copy
+import json
 import logging
 import random
+import re
 import socket
 import threading
 import time
@@ -7,6 +10,7 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from openai import AsyncOpenAI
 
@@ -30,9 +34,20 @@ USUARIO_ESPERADO = (
     "A resposta do item responde ao que o cliente quer saber? Responda SIM ou NAO."
 )
 
-# Pedaços das respostas hostis: o que um modelo poderia devolver em vez de só SIM ou NAO, mais ruído.
+# Pedaços das respostas hostis: o que um modelo poderia devolver em vez de só SIM ou NAO, mais ruído. Entram também
+# imitações de SIM com letras de outros alfabetos: "ſ" (U+017F) e "ı" (U+0131), que o upper() do Unicode leva a "S"
+# e "I", o "І" cirílico (U+0406) e as letras de largura total.
 _PEDACOS = ["SIM", "sim", "Sim", "S", "IM", "NAO", "NÃO", "não", "SIMPLES", "TALVEZ", "Sim, responde", ".", "!", "?"]
-_ESPACOS = ["", " ", "  ", "\n", "\t", " ", "\r\n"]
+_PEDACOS += ["ſim", "Sım", "ſıM", "SІM", "ＳＩＭ"]
+_ESPACOS = ["", " ", "  ", "\n", "\t", "\xa0", "\r\n", "\u2003"]
+
+# Oráculo da definição do PRD §6 F01, independente da expressão do código: só as letras S, I e M do ASCII, em
+# qualquer caixa, com espaços em volta.
+_SIM = re.compile(r"\s*[Ss][Ii][Mm]\s*")
+
+
+def _confirma(conteudo: str) -> bool:
+    return _SIM.fullmatch(conteudo) is not None
 
 
 def _conteudo_hostil(rng: random.Random) -> str:
@@ -119,13 +134,15 @@ async def test_envia_modelo_temperatura_tokens_e_prompts(stub_factory) -> None:
 @pytest.mark.asyncio
 async def test_respostas_hostis_com_semente_fixa() -> None:
     rng = random.Random(20261205)
-    conteudos = [_conteudo_hostil(rng) for _ in range(500)] + ["SIM", " sim\n", "NAO", "TALVEZ", "SIM.", ""]
-    assert sum(c.strip().upper() == "SIM" for c in conteudos) >= 20, "a amostra precisa ter confirmações"
+    conteudos = [_conteudo_hostil(rng) for _ in range(500)]
+    conteudos += ["SIM", " sim\n", "\xa0SIM ", "NAO", "TALVEZ", "SIM.", "", "ſim", "Sım", "ＳＩＭ"]
+    assert sum(_confirma(c) for c in conteudos) >= 20, "a amostra precisa ter confirmações"
+    imitacoes = [c for c in conteudos if c.strip().upper() == "SIM" and not _confirma(c)]
+    assert len(imitacoes) >= 5, "a amostra precisa ter imitações que o upper() do Unicode leva a SIM"
 
     for conteudo in conteudos:
         verificador, _ = _verificador_falso(conteudo)
-        # Definição do PRD §6 F01: só SIM (sem diferença de caixa nem espaços em volta) confirma.
-        assert await verificador.verify(PERGUNTA, ITEM, RESPOSTA) is (conteudo.strip().upper() == "SIM"), repr(conteudo)
+        assert await verificador.verify(PERGUNTA, ITEM, RESPOSTA) is _confirma(conteudo), repr(conteudo)
 
 
 @pytest.mark.asyncio
@@ -234,3 +251,170 @@ async def test_falha_do_destino_do_log(stub_factory, capsys: pytest.CaptureFixtu
     erro = capsys.readouterr().err
     assert f"{MENSAGEM_DE_FALHA} RateLimitError (HTTP 429)" in erro
     assert "simulated failure" not in erro
+
+
+# Corpo de resposta fora do formato da API (Regra 1). Um proxy ou gateway pode responder HTTP 200 com uma página HTML
+# ou com JSON de outro formato, e o SDK não valida o corpo: devolve o texto, levanta um erro de leitura ou monta um
+# objeto incompleto. A confirmação tem de dar "não confirmado" e registrar só o tipo da falha, sem erro 500 e sem
+# levar o corpo ao log.
+
+_SEGREDO_NO_CORPO = "sk-proj-sintetico-do-corpo"
+
+
+def _completion(conteudo: object) -> dict[str, Any]:
+    return {
+        "id": "chatcmpl-sintetico",
+        "object": "chat.completion",
+        "created": 0,
+        "model": MODELO,
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": conteudo}, "finish_reason": "stop"}],
+    }
+
+
+def _corromper_completion(corpo: dict[str, Any], rng: random.Random) -> object:
+    """Uma alteração do corpo: a maioria o tira do formato; outra escolha depois da 1ª e campos novos o mantêm."""
+    escolhas = corpo.get("choices")
+    primeira = escolhas[0] if isinstance(escolhas, list) and escolhas else None
+    mensagem = primeira.get("message") if isinstance(primeira, dict) else None
+    opcao = rng.randrange(8)
+    if opcao == 0:
+        return rng.choice([None, 7, "SIM", [], [copy.deepcopy(corpo)], {"error": {"message": _SEGREDO_NO_CORPO}}])
+    if opcao == 1:
+        corpo.pop("choices", None)
+    elif opcao == 2:
+        corpo["choices"] = rng.choice([None, "SIM", {"0": 1}, 3, []])
+    elif opcao == 3 and isinstance(escolhas, list) and escolhas:
+        escolhas[0] = rng.choice([None, 1, "SIM", ["SIM"]])
+    elif opcao == 4 and isinstance(primeira, dict):
+        if rng.random() < 0.3:
+            primeira.pop("message", None)
+        else:
+            primeira["message"] = rng.choice([None, "SIM", 1, ["SIM"]])
+    elif opcao == 5 and isinstance(mensagem, dict):
+        if rng.random() < 0.3:
+            mensagem.pop("content", None)
+        else:
+            mensagem["content"] = rng.choice([None, 1, True, ["SIM"], {"texto": "SIM"}])
+    elif opcao == 6 and isinstance(escolhas, list):
+        escolhas.append({"index": 1, "message": {"role": "assistant", "content": "NAO"}})
+    elif opcao == 7:
+        corpo["extra"] = _SEGREDO_NO_CORPO
+    return corpo
+
+
+def _caso_de_confirmacao(rng: random.Random) -> tuple[bytes, str | None]:
+    tipo = rng.choices(["json", "html", "texto", "truncado", "profundo", "vazio"], weights=[20, 1, 1, 1, 1, 1])[0]
+    if tipo == "html":
+        return f"<html><body>502 Bad Gateway {_SEGREDO_NO_CORPO}</body></html>".encode(), "text/html"
+    if tipo == "texto":
+        return b"SIM", "text/plain"
+    if tipo == "truncado":
+        return json.dumps(_completion("SIM")).encode()[:-7], "application/json"
+    if tipo == "profundo":
+        return b"[" * 100_000 + b"]" * 100_000, "application/json"
+    if tipo == "vazio":
+        return b"", "application/json"
+    corpo: object = _completion(rng.choice(["SIM", " sim\n", "NAO", "TALVEZ", "ſim"]))
+    for _ in range(rng.choice([0, 1, 1, 2])):
+        if isinstance(corpo, dict):
+            corpo = _corromper_completion(corpo, rng)
+    cabecalho = rng.choice(["application/json", "application/json; charset=utf-8", "text/html", None])
+    return json.dumps(corpo).encode(), cabecalho
+
+
+def _conteudo_esperado(corpo: bytes) -> str | None:
+    """Oráculo, do corpo bruto e da definição do formato: o texto da 1ª escolha, ou None fora do formato."""
+    try:
+        bruto = json.loads(corpo)
+    except (ValueError, RecursionError):
+        return None
+    escolhas = bruto.get("choices") if isinstance(bruto, dict) else None
+    if not isinstance(escolhas, list) or not escolhas or not isinstance(escolhas[0], dict):
+        return None
+    mensagem = escolhas[0].get("message")
+    if not isinstance(mensagem, dict) or not isinstance(mensagem.get("content"), str):
+        return None
+    return str(mensagem["content"])
+
+
+def _casos_da_definicao_de_confirmacao() -> list[tuple[bytes, str | None]]:
+    """Cada caso da definição do formato: o corpo fora do formato em cada nível e as variações que continuam válidas
+    (cada conteúdo da tabela do SIM, outra escolha depois da 1ª, campos a mais, Content-Type de HTML ou ausente)."""
+    valido = _completion("SIM")
+    bruto = json.dumps(valido).encode()
+    casos: list[tuple[bytes, str | None]] = [
+        (f"<html><body>502 Bad Gateway {_SEGREDO_NO_CORPO}</body></html>".encode(), "text/html"),
+        (b"SIM", "text/plain"),
+        (bruto[:-7], "application/json"),
+        (b"", "application/json"),
+        (b"[" * 100_000 + b"]" * 100_000, "application/json"),
+    ]
+    corpos: list[object] = [None, 7, "SIM", [], [valido], {"error": {"message": _SEGREDO_NO_CORPO}}]
+
+    def alterado(alterar: Any) -> dict[str, Any]:
+        corpo = copy.deepcopy(valido)
+        alterar(corpo)
+        return corpo
+
+    corpos.append(alterado(lambda c: c.pop("choices")))
+    escolhas_invalidas: tuple[object, ...] = (None, "SIM", {"0": 1}, 3, [])
+    corpos += [alterado(lambda c, v=v: c.update(choices=v)) for v in escolhas_invalidas]
+    corpos += [alterado(lambda c, v=v: c["choices"].__setitem__(0, v)) for v in (None, 1, "SIM", ["SIM"])]
+    corpos.append(alterado(lambda c: c["choices"][0].pop("message")))
+    corpos += [alterado(lambda c, v=v: c["choices"][0].update(message=v)) for v in (None, "SIM", 1, ["SIM"])]
+    corpos.append(alterado(lambda c: c["choices"][0]["message"].pop("content")))
+    corpos += [
+        alterado(lambda c, v=v: c["choices"][0]["message"].update(content=v))
+        for v in (None, 1, True, ["SIM"], {"texto": "SIM"})
+    ]
+    corpos += [_completion(v) for v in ("SIM", " sim\n", "\xa0SIM ", "NAO", "TALVEZ", "SIM.", "ſim", "Sım", "ＳＩＭ")]
+    corpos.append(alterado(lambda c: c["choices"].append({"index": 1, "message": {"content": "NAO"}})))
+    corpos.append(alterado(lambda c: c.update(extra=_SEGREDO_NO_CORPO)))
+    casos += [(json.dumps(corpo).encode(), "application/json") for corpo in corpos]
+    casos += [(bruto, "text/html"), (bruto, None)]
+    return casos
+
+
+class _ServidorProgramado:
+    """Dublê da rede para o SDK real: responde HTTP 200 com o corpo e o Content-Type programados."""
+
+    def __init__(self) -> None:
+        self.corpo = b""
+        self.tipo: str | None = None
+
+    def responder(self, request: httpx.Request) -> httpx.Response:
+        cabecalhos = {"content-type": self.tipo} if self.tipo else {}
+        return httpx.Response(200, content=self.corpo, headers=cabecalhos)
+
+
+@pytest.mark.asyncio
+async def test_corpos_fora_do_formato_com_semente_fixa(caplog: pytest.LogCaptureFixture) -> None:
+    rng = random.Random(20261205)
+    casos = _casos_da_definicao_de_confirmacao() + [_caso_de_confirmacao(rng) for _ in range(300)]
+    conteudos = [_conteudo_esperado(corpo) for corpo, _ in casos]
+    assert sum(c is None for c in conteudos) >= 60, "a amostra precisa ter corpos fora do formato"
+    assert sum(c is not None and _confirma(c) for c in conteudos) >= 30, "a amostra precisa ter confirmações"
+
+    servidor = _ServidorProgramado()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(servidor.responder))
+    cliente = AsyncOpenAI(api_key="sk-test-stub", base_url="http://openai.invalid/v1", max_retries=0, http_client=http)
+    verificador = AnswerVerifier(cliente, MODELO)
+    divergentes: list[str] = []
+    try:
+        for numero, ((corpo, tipo), conteudo) in enumerate(zip(casos, conteudos, strict=True)):
+            servidor.corpo, servidor.tipo = corpo, tipo
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger=answer_verifier.__name__):
+                try:
+                    obtido: object = await verificador.verify(PERGUNTA, ITEM, RESPOSTA)
+                except Exception as exc:  # qualquer erro sobe pela busca e vira 500
+                    obtido = type(exc).__name__
+            esperado = conteudo is not None and _confirma(conteudo)
+            avisos_esperados = [] if conteudo is not None else [f"{MENSAGEM_DE_FALHA} RespostaForaDoFormato"]
+            if obtido is not esperado or _avisos(caplog) != avisos_esperados or _SEGREDO_NO_CORPO in caplog.text:
+                descricao = "fora do formato" if conteudo is None else "no formato"
+                divergentes.append(f"caso {numero} ({descricao}, {tipo}): {obtido}, avisos {_avisos(caplog)}")
+    finally:
+        await http.aclose()
+
+    assert not divergentes, f"{len(divergentes)} de {len(casos)} casos divergem: {divergentes[:8]}"

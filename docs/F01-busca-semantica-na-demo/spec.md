@@ -113,7 +113,7 @@ Fluxo da consulta com `embedding` (Experience 1 a 6):
 3. A pergunta normalizada vai ao gerador como um lote de um texto.
 4. O Postgres calcula a distância de cosseno entre a pergunta e o vetor de cada item candidato e de cada paráfrase dele, e devolve o item da menor distância (`find_nearest_by_embedding`, D22). Score = 1 − distância. Abaixo de `SIMILARITY_THRESHOLD`, "não encontrei".
 5. A camada de confirmação (D23) recebe o item: com score de pelo menos `DIRECT_ANSWER_THRESHOLD`, a resposta é o item; abaixo disso, o `AnswerVerifier` (D24) pergunta ao modelo de linguagem se a resposta do item cobre a pergunta. Com `SIM`, a resposta é o item; com qualquer outra resposta, ou com falha da chamada (que registra `Falha na confirmação da resposta, respondendo não encontrei` com o tipo e o status do erro), a mensagem atual de "não encontrei".
-6. Qualquer `openai.APIError` nos passos 2 e 3 (cota, limite de gasto, chave inválida, timeout, rede) é capturado pelo `FallbackSimilarityService`, que registra `Falha na API OpenAI em find_best_match, usando fallback fuzzy` e responde pelo fuzzy com `FALLBACK_SIMILARITY_THRESHOLD`. Lotes gravados no passo 2 continuam no banco. A falha da confirmação (passo 5) não chega ao `FallbackSimilarityService`: o `AnswerVerifier` a trata e devolve `NAO`.
+6. Qualquer `openai.APIError` nos passos 2 e 3 (cota, limite de gasto, chave inválida, timeout, rede) e qualquer resposta fora do formato da API (`RespostaForaDoFormato`, por exemplo a página HTML de um proxy com HTTP 200) são capturadas pelo `FallbackSimilarityService`, que registra `Falha na API OpenAI em find_best_match, usando fallback fuzzy` e responde pelo fuzzy com `FALLBACK_SIMILARITY_THRESHOLD`. Se o próprio destino do log falhar, o aviso vai para o último recurso do `logging`, sem a exceção da API na stack, e o fallback responde do mesmo jeito. Lotes gravados no passo 2 continuam no banco. A falha da confirmação (passo 5) não chega ao `FallbackSimilarityService`: o `AnswerVerifier` a trata e devolve `NAO`.
 
 Com o `hybrid`, o passo 2 gera só os itens (sem paráfrases), o passo 4 continua sendo o cálculo híbrido atual, em Python, sobre os vetores dos itens, e os passos 5 e 6 valem como acima.
 
@@ -171,6 +171,7 @@ Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `7ed855d` 
 | `E2E-DEMO-01` | itens sem vetor | itens e paráfrases sem vetor | PRD §6 F01 |
 | Itens e estados novos | — | API-PARAFRASE-01 e 02, API-CONFIRM-01 a 08, CLI-SEED-01 a 03, REPO-PARAFRASES-01, REPO-CALIB-01 e REPO-HOLDOUT-04; estados `base-vazia` e `base-sem-parafrases` (D29) | critérios novos do PRD §9 e o protocolo da terceira rodada |
 | Plano | 5 etapas, 20 passos | 8 etapas, 33 passos: as Stages 1 a 4 (já implementadas) ficam; entram as Stages 5 (paráfrases), 6 (confirmação) e 7 (conjuntos e documentação), e a do dono passa a ser a Stage 8 | PRD revisado; as etapas já implementadas ficam como estão (Step 1.7), o que passa da escala de 4 a 5 etapas da skill (Assumption 36) |
+| Resposta fora do formato da API e falha do destino do log | o SDK devolvia o corpo sem validar (um 200 com HTML virava erro 500), e só a confirmação protegia o próprio log | `RespostaForaDoFormato` (seção 5.4): o gerador cai no fuzzy e a confirmação dá "não encontrei"; o log do fallback também sobrevive à falha do destino; só o `SIM` em ASCII confirma | revisão de contexto novo da PR #36 (Regra 1) |
 | Assumptions 13, 14, 16, 21 e 22 | segunda rodada; custo só de embeddings; riscos do vetor de pergunta e resposta; migration `0002` na demo | terceira rodada; custo da confirmação; riscos das faixas de 0,55 e 0,70; migrations `0002` e `0003` e o seed na demo | PRD §6 F01 e o experimento (b) |
 
 **Baseline probes**
@@ -1325,7 +1326,7 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 | `embedding` ou `hybrid` | preenchida | responde | abaixo de `SIMILARITY_THRESHOLD` | "não encontrei", sem confirmação | `SIMILARITY_THRESHOLD` |
 | `embedding` ou `hybrid` | preenchida | responde | de `SIMILARITY_THRESHOLD` até abaixo de `DIRECT_ANSWER_THRESHOLD` | o item com o `SIM` da confirmação; "não encontrei" com outra resposta ou com a falha da confirmação (aviso no log) | `SIMILARITY_THRESHOLD` e `DIRECT_ANSWER_THRESHOLD` |
 | `embedding` ou `hybrid` | preenchida | responde | `DIRECT_ANSWER_THRESHOLD` ou mais | o item, sem confirmação | `DIRECT_ANSWER_THRESHOLD` |
-| `embedding` ou `hybrid` | preenchida | os embeddings falham (`openai.APIError`: 429, 401, 5xx, timeout, rede) | — | fuzzy de fallback, com aviso no log, sem confirmação | `FALLBACK_SIMILARITY_THRESHOLD` |
+| `embedding` ou `hybrid` | preenchida | os embeddings falham (`openai.APIError`: 429, 401, 5xx, timeout, rede) ou respondem fora do formato (`RespostaForaDoFormato`) | — | fuzzy de fallback, com aviso no log, sem confirmação | `FALLBACK_SIMILARITY_THRESHOLD` |
 | `embedding` ou `hybrid` | vazia | nunca é chamada | — | fuzzy de fallback, aviso só na inicialização | `FALLBACK_SIMILARITY_THRESHOLD` |
 
 **Error Codes:**
@@ -1377,7 +1378,9 @@ TOTAL             90.0%      27/30   0/30
 |---|---|---|
 | construtor | `EmbeddingBatchGenerator(client: AsyncOpenAI, modelo: str)` | Guarda o cliente e o modelo (padrão de produção: `text-embedding-3-small`, de `OPENAI_MODEL`). |
 | `BATCH_SIZE` | `int = 100` | Máximo de textos por chamada. |
-| `iter_batches` | `async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]` | Uma chamada `client.embeddings.create(model=modelo, input=lote)` por lote consecutivo de até 100 textos; entrega cada `EmbeddingBatch` assim que a chamada volta; em falha, propaga a `openai.APIError` depois de ter entregue os lotes anteriores. |
+| `iter_batches` | `async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]` | Uma chamada `client.embeddings.create(model=modelo, input=lote)` por lote consecutivo de até 100 textos; entrega cada `EmbeddingBatch` assim que a chamada volta; em falha, propaga a `openai.APIError` depois de ter entregue os lotes anteriores. Uma resposta fora do formato (corpo que não é JSON, ou JSON sem um vetor de 1.536 floats finitos por texto com índices de 0 a n − 1 sem repetição) levanta `RespostaForaDoFormato`. |
+| `RespostaForaDoFormato` | `class RespostaForaDoFormato(Exception)` | A API respondeu sem erro, mas com um corpo fora do formato dela. A mensagem diz o que faltou ou o tipo do erro de leitura, nunca o corpo. |
+| `aguardar_a_api` | `async def aguardar_a_api(chamada: Awaitable[T]) -> T` | Aguarda uma chamada do SDK: `openai.APIError` passa sem mudança e qualquer outro erro vira `RespostaForaDoFormato`, porque o SDK não valida o corpo de uma resposta 200 (levanta `JSONDecodeError`, `RecursionError` ou `OverflowError`, ou devolve o texto). Usado pelo gerador e pelo `AnswerVerifier`. |
 | `generate` | `async def generate(self, textos: Sequence[str]) -> EmbeddingBatch` | Consome `iter_batches` e devolve um único `EmbeddingBatch` com todos os textos e vetores, na ordem da entrada. Lista vazia → `EmbeddingBatch(modelo, (), ())` sem chamada. |
 
 `EmbeddingBatch`: `modelo` (nome do modelo usado), `textos` (os textos do lote, na ordem da entrada), `vetores` (um vetor de 1.536 números por texto, na mesma ordem).
@@ -1464,7 +1467,7 @@ Rota do painel do admin, protegida pela sessão de admin. Resposta 200 `{"delete
 | Membro | Assinatura | Comportamento |
 |---|---|---|
 | construtor | `AnswerVerifier(client: AsyncOpenAI, modelo: str)` | Guarda o cliente de D3 e o modelo (`VERIFICATION_MODEL`). |
-| `verify` | `async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool` | Uma chamada `client.chat.completions.create(model=modelo, temperature=0, max_tokens=VERIFICATION_MAX_TOKENS, messages=[{"role": "system", "content": PROMPT_SISTEMA}, {"role": "user", "content": PROMPT_USUARIO.format(...)}], timeout=VERIFICATION_TIMEOUT_SECONDS)`. Devolve `True` só se `choices[0].message.content.strip().upper() == "SIM"`. Conteúdo nulo ou sem `choices` → `False`. `openai.APIError` → registra `Falha na confirmação da resposta, respondendo não encontrei: <_motivo_da_falha(exc)>` (WARNING) e devolve `False`; nunca propaga. |
+| `verify` | `async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool` | Uma chamada `client.chat.completions.create(model=modelo, temperature=0, max_tokens=VERIFICATION_MAX_TOKENS, messages=[{"role": "system", "content": PROMPT_SISTEMA}, {"role": "user", "content": PROMPT_USUARIO.format(...)}], timeout=VERIFICATION_TIMEOUT_SECONDS)`. Devolve `True` só se `choices[0].message.content`, sem os espaços em volta, for `SIM` em ASCII, em qualquer caixa (`ſim` e `Sım`, que o `upper()` do Unicode leva a `SIM`, não confirmam). `openai.APIError` ou resposta fora do formato (`RespostaForaDoFormato`: corpo que não é JSON, sem `choices`, com `choices` vazio ou com `content` que não é texto, inclusive nulo) → registra `Falha na confirmação da resposta, respondendo não encontrei: <_motivo_da_falha(exc)>` (WARNING) e devolve `False`; nunca propaga. |
 
 `PROMPT_SISTEMA`:
 ```
@@ -1482,7 +1485,7 @@ Resposta: {resposta}
 A resposta do item responde ao que o cliente quer saber? Responda SIM ou NAO.
 ```
 
-Exemplo de log de falha (429): `Falha na confirmação da resposta, respondendo não encontrei: RateLimitError (HTTP 429)`; de timeout: `Falha na confirmação da resposta, respondendo não encontrei: APITimeoutError`. A mensagem da API nunca entra no log.
+Exemplo de log de falha (429): `Falha na confirmação da resposta, respondendo não encontrei: RateLimitError (HTTP 429)`; de timeout: `Falha na confirmação da resposta, respondendo não encontrei: APITimeoutError`; de resposta fora do formato: `Falha na confirmação da resposta, respondendo não encontrei: RespostaForaDoFormato`. A mensagem da API nunca entra no log.
 
 ### 5.9 `python -m scripts.seed_faq` (executado de `backend/`)
 
@@ -1643,6 +1646,8 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `test_iter_batches_entrega_lote_antes_da_falha` | dublê falha a partir da 2ª chamada | 1º lote entregue com 100 vetores; depois `openai.APIError` |
 | `test_ordena_resposta_por_index` | cliente falso devolve `data` fora de ordem | vetores reordenados pelo `index` |
 | `test_fabrica_sem_novas_tentativas` | `get_embedding_generator()` contra dublê que devolve 500 | exatamente 1 requisição registrada |
+| `test_corpos_fora_do_formato_com_semente_fixa` | cada caso da definição do formato, para 1 e 3 textos (corpo que não é JSON, JSON que não é objeto, `data`, os elementos, `index` e `embedding` ausentes, de outro tipo, fora da faixa ou repetidos, vetor com 1.535 ou 1.537 números, NaN, infinito e inteiro grande demais), mais 200 corpos gerados com `random.Random(20261205)`, servidos com HTTP 200 ao SDK real | os vetores na ordem dos índices quando o corpo está no formato; `RespostaForaDoFormato` fora dele; nenhum outro erro |
+| `test_resposta_fora_do_formato_nao_leva_o_corpo_na_mensagem` | página HTML com um segredo sintético | `RespostaForaDoFormato` sem o corpo na mensagem |
 
 **`test_similarity_service.py` (casos novos ou alterados):**
 
@@ -1667,6 +1672,8 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | `TestConfirming::test_classe_de_scores_com_semente_fixa` | 1.000 scores de `random.Random(20261205)` em [0, 1], mais 0,55, 0,5499999, 0,6999999, 0,70 e 0,7000001; primário falso que devolve `None` abaixo de 0,55 | o verificador é chamado se e só se 0,55 ≤ score < 0,70; com score ≥ 0,70, o item volta sem chamada |
 | `TestConfirming::test_sim_devolve_item_nao_devolve_none` | verificador falso com `True` e com `False`, score 0,62 | item com `True`; `None` com `False` |
 | `TestConfirming::test_argumentos_do_verificador` | score 0,62 | `verify` recebe a pergunta como foi digitada, `match.pergunta` e `match.resposta` |
+| `test_resposta_fora_do_formato_cai_no_fuzzy_e_loga_o_tipo` | primário levanta `RespostaForaDoFormato` em `find_best_match` e em `vector_for` | resposta do fuzzy; aviso com o motivo `RespostaForaDoFormato` |
+| `test_falha_do_destino_do_log_ainda_responde_pelo_fuzzy` | destino do log que levanta `RuntimeError`, `OSError` ou `ValueError`, com `AuthenticationError` ou `RespostaForaDoFormato`, nos dois métodos | resposta do fuzzy; o aviso no stderr com `(o destino do log falhou)`; sem a mensagem da API |
 | `TestConfirming::test_falha_dos_embeddings_cai_no_fuzzy_sem_confirmacao` | montagem de produção com o primário levantando `APIError` | resposta do fuzzy de fallback; verificador não chamado |
 
 **`test_answer_verifier.py`:**
@@ -1674,11 +1681,12 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
 | `test_envia_modelo_temperatura_tokens_e_prompts` | dublê responde `SIM` | 1 requisição a `/v1/chat/completions` com o modelo configurado, `temperature` 0, `max_tokens` 3, papéis `system` e `user`, `PROMPT_SISTEMA` literal e o usuário com a pergunta, a pergunta e a resposta do item |
-| `test_respostas_hostis_com_semente_fixa` | 500 conteúdos gerados com `random.Random(20261205)` (letras, acentos, pontuação, espaços, "SIM." "Sim, responde", "SIMPLES", "NÃO", vazio) mais `"SIM"`, `" sim\n"`, `"NAO"`, `"TALVEZ"` | `True` se e só se `conteúdo.strip().upper() == "SIM"` |
+| `test_respostas_hostis_com_semente_fixa` | 500 conteúdos gerados com `random.Random(20261205)` (letras, acentos, pontuação, espaços, "SIM." "Sim, responde", "SIMPLES", "NÃO", vazio) mais `"SIM"`, `" sim\n"`, `"NAO"`, `"TALVEZ"`, e imitações com letras de outros alfabetos (`ſim`, `Sım`, `SІM` cirílico, `ＳＩＭ`) | `True` se e só se o conteúdo casa com `\s*[Ss][Ii][Mm]\s*` (oráculo independente da expressão do código) |
 | `test_conteudo_nulo_ou_sem_choices` | `content` nulo; `choices` vazio | `False` |
 | `test_falhas_da_api_dao_false_e_logam_tipo_e_status` | parametrizado: 429, 401, 403, 404, 500 (com `error.message` = `simulated failure`), desconexão e timeout | `False`; 1 requisição; log WARNING com `Falha na confirmação da resposta, respondendo não encontrei:` seguido de `_motivo_da_falha`; o log nunca contém `simulated failure` |
 | `test_timeout_por_chamada` | dublê com espera maior que o timeout | `False` em menos que a espera; motivo `APITimeoutError` |
 | `test_falha_do_destino_do_log` | handler de log que levanta exceção no `emit`, com a API em 429 | `verify` devolve `False` sem propagar exceção |
+| `test_corpos_fora_do_formato_com_semente_fixa` | cada caso da definição do formato (corpo que não é JSON, JSON que não é objeto, `choices`, a 1ª escolha, `message` e `content` ausentes ou de outro tipo), mais 300 corpos gerados com `random.Random(20261205)`, servidos com HTTP 200 ao SDK real | `True` só com o texto da 1ª escolha casando com o SIM; fora do formato, `False` e o aviso `... RespostaForaDoFormato`; nenhum outro erro; o corpo nunca entra no log |
 
 **`test_faq_repository.py` (casos novos):**
 

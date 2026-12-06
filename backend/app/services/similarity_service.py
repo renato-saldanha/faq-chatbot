@@ -13,7 +13,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.config import get_settings
 from app.models import FaqItem, FaqParafrase
 from app.repositories.faq_repository import FaqRepository
-from app.services.embedding_generator import EmbeddingBatchGenerator
+from app.services.embedding_generator import EmbeddingBatchGenerator, RespostaForaDoFormato
 
 logger = logging.getLogger(__name__)
 
@@ -313,8 +313,9 @@ class FallbackSimilarityService(SimilarityService):
     """Envolve um backend que depende da API OpenAI (embedding/hybrid) e degrada para fuzzy se ela falhar.
 
     Falha de rede, timeout, rate limit ou chave inválida (openai.APIError e
-    subclasses) não devem derrubar o chat — melhor responder com o backend
-    mais fraco (fuzzy) do que retornar 500 pro usuário final.
+    subclasses) e resposta fora do formato da API (RespostaForaDoFormato) não
+    devem derrubar o chat — melhor responder com o backend mais fraco (fuzzy)
+    do que retornar 500 pro usuário final.
     """
 
     def __init__(self, primary: SimilarityService, fuzzy: FuzzySimilarityService) -> None:
@@ -324,20 +325,48 @@ class FallbackSimilarityService(SimilarityService):
     async def vector_for(self, texto: str) -> object:
         try:
             return await self._primary.vector_for(texto)
-        except APIError as exc:
-            logger.warning("Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", _motivo_da_falha(exc))
+        except (APIError, RespostaForaDoFormato) as exc:
+            _registrar_aviso(
+                logger, "Falha na API OpenAI em vector_for, usando fallback fuzzy: %s", _motivo_da_falha(exc)
+            )
             return await self._fuzzy.vector_for(texto)
 
     async def find_best_match(self, pergunta: str, faq_repository: FaqRepository) -> MatchResult | None:
         try:
             return await self._primary.find_best_match(pergunta, faq_repository)
-        except APIError as exc:
-            logger.warning("Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", _motivo_da_falha(exc))
+        except (APIError, RespostaForaDoFormato) as exc:
+            _registrar_aviso(
+                logger, "Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", _motivo_da_falha(exc)
+            )
             return await self._fuzzy.find_best_match(pergunta, faq_repository)
 
 
-def _motivo_da_falha(exc: APIError) -> str:
+def _motivo_da_falha(exc: Exception) -> str:
     # Só o tipo e o status, sem a mensagem nem o traceback: a OpenAI devolve na mensagem
     # a chave mascarada com os últimos caracteres (Regra 22; mesmo padrão de scripts/gerar_embeddings.py).
     status = getattr(exc, "status_code", None)
     return f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
+
+
+def _registrar_aviso(log: logging.Logger, mensagem: str, motivo: str) -> None:
+    """Registra o aviso de uma falha da OpenAI sem deixar a falha do destino do log virar erro 500 (Regra 1).
+
+    Se o destino do log falhar, o aviso e a stack dessa falha vão para o último recurso do logging (stderr), que trata
+    as próprias falhas de escrita. A exceção da OpenAI, que está no contexto, fica fora da stack porque a mensagem dela
+    pode trazer a chave mascarada (Regra 22).
+    """
+    try:
+        log.warning(mensagem, motivo)
+    except Exception as erro_do_destino:
+        erro_do_destino.__suppress_context__ = True
+        if logging.lastResort is not None:
+            registro = log.makeRecord(
+                log.name,
+                logging.WARNING,
+                __file__,
+                0,
+                mensagem + " (o destino do log falhou)",
+                (motivo,),
+                (type(erro_do_destino), erro_do_destino, erro_do_destino.__traceback__),
+            )
+            logging.lastResort.handle(registro)
