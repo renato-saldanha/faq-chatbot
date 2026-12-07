@@ -16,6 +16,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import make_transient_to_detached
 
 from app.models import Categoria, FaqItem, FaqParafrase
+from app.repositories.faq_repository import VetorDoItem
 from app.services import similarity_service
 from app.services.embedding_generator import (
     BATCH_SIZE,
@@ -96,6 +97,21 @@ class FakeGenerator:
     async def generate(self, textos: Sequence[str]) -> EmbeddingBatch:
         self.chamadas_generate.append(list(textos))
         return EmbeddingBatch("m", tuple(textos), tuple(list(self.vetor) for _ in textos))
+
+
+class _GeradorQueEditaOsItens(FakeGenerator):
+    """Gerador que, depois de entregar cada lote, simula uma edição concorrente: os itens mostram o texto novo."""
+
+    def __init__(self, itens: list[FaqItem]) -> None:
+        super().__init__()
+        self.itens = itens
+
+    async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]:
+        async for lote in super().iter_batches(textos):
+            yield lote
+            for item in self.itens:
+                item.pergunta = f"{item.pergunta} editada"
+                item.resposta = f"nova {item.resposta}"
 
 
 def _make_generator(embedding: list[float] | None = None, falhar_no_lote: int | None = None) -> FakeGenerator:
@@ -248,7 +264,9 @@ class TestEmbeddingSimilarityServiceEnsureEmbeddings:
         assert item_sem_embedding.embedding == [1.0, 0.0]
         assert item_com_embedding.embedding == [0.5, 0.5]
         assert generator.chamadas_iter == [["como cancelo minha conta resposta"]]
-        faq_repository.save_embedding_batch.assert_awaited_once_with([(1, [1.0, 0.0])])
+        faq_repository.save_embedding_batch.assert_awaited_once_with(
+            [VetorDoItem(1, "Como cancelo minha conta?", "Resposta.", [1.0, 0.0])]
+        )
 
     @pytest.mark.asyncio
     async def test_nao_chama_gerador_nem_grava_quando_todos_ja_tem_embedding(self) -> None:
@@ -262,6 +280,23 @@ class TestEmbeddingSimilarityServiceEnsureEmbeddings:
 
         assert generator.chamadas == []
         faq_repository.save_embedding_batch.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_grava_o_texto_lido_mesmo_se_o_item_mudar_durante_a_geracao(self) -> None:
+        # A guarda da gravação (`save_embedding_batch`) compara com a pergunta e a resposta que geraram o vetor:
+        # elas são capturadas na leitura, junto com o texto enviado ao gerador, nunca relidas do item depois.
+        rng = random.Random(20261207)
+        itens = [_make_real_item(i, _texto_hostil(rng), _texto_hostil(rng)) for i in range(1, 151)]
+        lidos = [(item.id, item.pergunta, item.resposta) for item in itens]
+        gerador = _GeradorQueEditaOsItens(itens)
+        faq_repository = AsyncMock()
+
+        await _embedding_service(cast(Any, gerador)).ensure_embeddings(itens, faq_repository)
+
+        gravados = [v for chamada in faq_repository.save_embedding_batch.await_args_list for v in chamada.args[0]]
+        assert len(faq_repository.save_embedding_batch.await_args_list) == 2, "dois lotes: 100 e 50"
+        assert [(v.faq_item_id, v.pergunta, v.resposta) for v in gravados] == lidos
+        assert all(item.pergunta.endswith(" editada") for item in itens), "o item mudou durante a geração"
 
     @pytest.mark.asyncio
     async def test_ensure_embeddings_50_pendentes_um_lote(self) -> None:

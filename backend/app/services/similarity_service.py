@@ -12,7 +12,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import get_settings
 from app.models import FaqItem, FaqParafrase
-from app.repositories.faq_repository import FaqRepository
+from app.repositories.faq_repository import FaqRepository, VetorDoItem
 from app.services.embedding_generator import EmbeddingBatchGenerator, RespostaForaDoFormato
 
 logger = logging.getLogger(__name__)
@@ -67,12 +67,15 @@ class VetorPendente:
     alvo: Literal["item", "parafrase"]
     id: int
     texto: str
+    # Só do item: a pergunta e a resposta lidas junto com o texto, que vão à gravação do vetor (`VetorDoItem`).
+    pergunta: str | None = None
+    resposta: str | None = None
 
 
 def vetores_pendentes(itens: Sequence[FaqItem], parafrases: Sequence[FaqParafrase]) -> list[VetorPendente]:
     """Os itens sem vetor por `id`, depois as paráfrases sem vetor por `id`: a ordem em que entram nos lotes."""
     pendentes = [
-        VetorPendente("item", item.id, texto_do_item(item.pergunta, item.resposta))
+        VetorPendente("item", item.id, texto_do_item(item.pergunta, item.resposta), item.pergunta, item.resposta)
         for item in sorted(itens, key=lambda item: item.id)
         if item.embedding is None
     ]
@@ -89,7 +92,12 @@ async def gravar_lote(
 ) -> None:
     """Grava os vetores de um lote, cada parte na sua tabela (um lote misto confirma duas transações)."""
     pares = list(zip(pendentes, vetores, strict=True))
-    dos_itens = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "item"]
+    # O item sempre traz a pergunta e a resposta lidas (`vetores_pendentes`); sem elas, o vetor não é gravado.
+    dos_itens = [
+        VetorDoItem(pendente.id, pendente.pergunta, pendente.resposta, vetor)
+        for pendente, vetor in pares
+        if pendente.alvo == "item" and pendente.pergunta is not None and pendente.resposta is not None
+    ]
     das_parafrases = [(pendente.id, vetor) for pendente, vetor in pares if pendente.alvo == "parafrase"]
     if dos_itens:
         await faq_repository.save_embedding_batch(dos_itens)

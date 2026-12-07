@@ -35,7 +35,7 @@ from sqlalchemy import select, text
 from app.config import get_settings
 from app.db import async_session_maker
 from app.models import Categoria, FaqItem, FaqParafrase
-from app.repositories.faq_repository import FaqRepository
+from app.repositories.faq_repository import FaqRepository, VetorDoItem
 from app.services.similarity_service import normalize_text, texto_do_item
 from scripts.seed_faq import SEED, seed
 from tests.fakes.openai_embeddings_stub import vetor_para
@@ -132,7 +132,10 @@ async def _gravar_vetores_do_duble(com_parafrases: bool = True) -> None:
         repository = FaqRepository(session)
         itens = await repository.list_all(only_active=True)
         await repository.save_embedding_batch(
-            [(item.id, vetor_do_item(item.pergunta, item.resposta)) for item in itens]
+            [
+                VetorDoItem(item.id, item.pergunta, item.resposta, vetor_do_item(item.pergunta, item.resposta))
+                for item in itens
+            ]
         )
         if com_parafrases:
             parafrases = (await session.execute(select(FaqParafrase))).scalars().all()

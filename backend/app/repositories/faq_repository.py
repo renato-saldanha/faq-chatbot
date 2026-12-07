@@ -1,11 +1,20 @@
 from collections.abc import Sequence
-from typing import cast
+from typing import NamedTuple, cast
 
 from sqlalchemy import Table, bindparam, delete, func, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import Categoria, FaqItem, FaqParafrase
+
+
+class VetorDoItem(NamedTuple):
+    """O vetor de um item e a pergunta e a resposta lidas antes de gerá-lo: o texto de onde ele saiu."""
+
+    faq_item_id: int
+    pergunta: str
+    resposta: str
+    vetor: list[float]
 
 
 class FaqRepository:
@@ -61,12 +70,34 @@ class FaqRepository:
         await self._session.commit()
         return True
 
-    async def save_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
-        """Grava os vetores de um lote (`(faq_item_id, vetor)`) com um UPDATE por id e confirma a transação.
+    async def save_embedding_batch(self, vetores: Sequence[VetorDoItem]) -> None:
+        """Grava os vetores de um lote de itens com um UPDATE por id e confirma a transação.
 
-        Um item apagado entre a leitura e a gravação afeta 0 linhas, sem erro; lista vazia não toca o banco.
+        Só grava se a pergunta e a resposta do item ainda forem as lidas antes da geração: uma edição no meio dela
+        já zerou o vetor (`update`), e o vetor do texto antigo não pode voltar ao item (spec da F01, D21). A
+        comparação é com o texto cru, como a da edição. Item apagado ou editado afeta 0 linhas, sem erro, e a
+        consulta seguinte gera o vetor do texto novo; lista vazia não toca o banco.
         """
-        await self._gravar_vetores(cast(Table, FaqItem.__table__), pares)
+        if not vetores:
+            return
+        tabela = cast(Table, FaqItem.__table__)
+        statement = (
+            update(tabela)
+            .where(
+                tabela.c.id == bindparam("alvo_id"),
+                tabela.c.pergunta == bindparam("pergunta_lida"),
+                tabela.c.resposta == bindparam("resposta_lida"),
+            )
+            .values(embedding=bindparam("vetor"))
+        )
+        await self._session.execute(
+            statement,
+            [
+                {"alvo_id": v.faq_item_id, "pergunta_lida": v.pergunta, "resposta_lida": v.resposta, "vetor": v.vetor}
+                for v in vetores
+            ],
+        )
+        await self._session.commit()
 
     async def save_parafrase_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
         """Grava os vetores de um lote de paráfrases (`(faq_parafrase_id, vetor)`), como `save_embedding_batch`."""

@@ -1,9 +1,10 @@
+import random
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from app.models import Categoria, FaqItem, FaqParafrase
-from app.repositories.faq_repository import FaqRepository
+from app.repositories.faq_repository import FaqRepository, VetorDoItem
 from tests.conftest import make_session_with_scalars
 
 
@@ -196,7 +197,12 @@ async def test_save_embedding_batch_executa_update_e_commita():
     session = AsyncMock()
     repo = FaqRepository(session)
 
-    await repo.save_embedding_batch([(1, [0.1, 0.2]), (2, [0.3, 0.4])])
+    await repo.save_embedding_batch(
+        [
+            VetorDoItem(1, "Pergunta 1?", "Resposta 1.", [0.1, 0.2]),
+            VetorDoItem(2, "Pergunta 2?", "Resposta 2.", [0.3, 0.4]),
+        ]
+    )
 
     session.execute.assert_awaited_once()
     statement, params = session.execute.await_args.args
@@ -338,3 +344,35 @@ async def test_rank_by_embedding_agrupa_por_item_e_limita():
     assert "faq_parafrase.faq_item_id IN (1, 2, 3) AND faq_parafrase.embedding IS NOT NULL" in sql
     assert sql.endswith("LIMIT 5")
     assert "LIMIT :param_1" in parametrizado or "LIMIT %(param_1)s" in parametrizado
+
+
+# Alfabeto das entradas hostis: acentos, maiúsculas, pontuação, espaços de vários tipos (inclusive nas pontas),
+# marca combinante, emoji e letras de outras escritas. A guarda compara o texto cru, como a edição.
+_ALFABETO_HOSTIL = "abcxyzÁÉÍÓÚÃÕÇáéíóúãõç?!.,;:-'\"()% \t\n\xa0\u2028\u0301ﬁ😀0123456789ΩЖ"
+
+
+def _texto_hostil(rng: random.Random) -> str:
+    return "".join(rng.choice(_ALFABETO_HOSTIL) for _ in range(rng.randint(0, 40)))
+
+
+@pytest.mark.asyncio
+async def test_save_embedding_batch_so_grava_se_a_pergunta_e_a_resposta_ainda_sao_as_lidas():
+    # Uma edição da pergunta ou da resposta durante a geração já zerou o vetor (`update`); o vetor do texto
+    # antigo não pode voltar ao item (spec da F01, D21). Os valores vão crus: a edição compara o texto cru.
+    rng = random.Random(20261207)
+    vetores = [VetorDoItem(i, _texto_hostil(rng), _texto_hostil(rng), [0.1 * i]) for i in range(1, 51)]
+    session = AsyncMock()
+    repo = FaqRepository(session)
+
+    await repo.save_embedding_batch(vetores)
+
+    statement, params = session.execute.await_args.args
+    sql = " ".join(str(statement).split())
+    assert sql.startswith("UPDATE faq_item SET embedding=:vetor")
+    assert sql.split(" WHERE ", 1)[1] == (
+        "faq_item.id = :alvo_id AND faq_item.pergunta = :pergunta_lida AND faq_item.resposta = :resposta_lida"
+    )
+    assert [(p["alvo_id"], p["pergunta_lida"], p["resposta_lida"], p["vetor"]) for p in params] == [
+        tuple(vetor) for vetor in vetores
+    ]
+    session.commit.assert_awaited_once()
