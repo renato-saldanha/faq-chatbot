@@ -15,7 +15,7 @@ Estas condições descrevem o ambiente em que os itens deste contrato são exerc
 - Um navegador, para o item de `E2E`.
 
 **Persistent state:**
-- `seed-50-sem-vetor`: a base contém exatamente as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` (Conta 10, Pagamentos 10, Suporte Técnico 10, Entrega 8, Conta Premium 6, Segurança e Privacidade 6), todos ativos e nenhum com `embedding`, e as 250 paráfrases de `PARAFRASES_DO_SEED` (5 por item), nenhuma com `embedding`. Nenhum vetor produzido pelo dublê permanece quando um item usa a API real. Used by: API-THRESHOLD-01, API-THRESHOLD-02, API-THRESHOLD-03, API-BATCH-01, API-BATCH-04, API-FALLBACK-04, API-PARAFRASE-02, CLI-PREGEN-01, CLI-PREGEN-03, CLI-EVAL-01, CLI-EVAL-02, CLI-EVAL-03.
+- `seed-50-sem-vetor`: a base contém exatamente as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` (Conta 10, Pagamentos 10, Suporte Técnico 10, Entrega 8, Conta Premium 6, Segurança e Privacidade 6), todos ativos e nenhum com `embedding`, e as 250 paráfrases de `PARAFRASES_DO_SEED` (5 por item), nenhuma com `embedding`. Nenhum vetor produzido pelo dublê permanece quando um item usa a API real. Used by: API-THRESHOLD-01, API-THRESHOLD-02, API-THRESHOLD-03, API-BATCH-01, API-BATCH-04, API-FALLBACK-04, API-PARAFRASE-02, CLI-PREGEN-01, CLI-PREGEN-03, CLI-EVAL-01, CLI-EVAL-02, CLI-EVAL-03, CLI-EVAL-05, CLI-EVAL-06, CLI-EVAL-07, CLI-EVAL-08.
 - `seed-50-com-vetor`: os mesmos 50 itens ativos e as mesmas 250 paráfrases, cada um com um `embedding` de 1.536 dimensões produzido pelo dublê: o de cada item, para o texto do item, a pergunta seguida da resposta, normalizadas (`qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao` para o item "Qual o prazo de entrega?"); o de cada paráfrase, para o texto dela normalizado. Used by: API-FALLBACK-01, API-FALLBACK-02, API-INVALIDATE-01, API-INVALIDATE-03, API-INVALIDATE-04, API-INVALIDATE-05, API-PARAFRASE-01, API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05, API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08.
 - `base-150-sem-vetor`: os 50 itens e as 250 paráfrases de `seed-50-sem-vetor` mais 100 itens ativos na categoria Suporte Técnico, sem paráfrases, com as perguntas `Pergunta extra de teste 001?` a `Pergunta extra de teste 100?` e a resposta `Resposta extra de teste.`; nenhum dos 150 itens nem das 250 paráfrases tem `embedding`. Used by: API-BATCH-02, CLI-PREGEN-04.
 - `base-0001-com-vetor`: o banco está na revisão `0001` do Alembic (a anterior às migrations desta feature), com as 6 categorias e os 50 itens de `backend/scripts/seed_faq.py` ativos, cada um com um `embedding` de 1.536 dimensões. Used by: CLI-MIGRATE-01.
@@ -33,7 +33,9 @@ Estas condições descrevem o ambiente em que os itens deste contrato são exerc
 - `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` — o registro da revisão dos rótulos da terceira rodada, com a tabela `caso`, `tipo`, `veredito`. Used by: REPO-HOLDOUT-04.
 - `backend/scripts/similarity_demo_0412_dataset.json` — os 9 casos do teste de 04/12 no formato do gabarito: as 5 paráfrases ("Quero encerrar meu cadastro, como faço?", "Esqueci minha senha, e agora?", "Vocês aceitam boleto?", "Quanto tempo demora pra chegar meu produto?", "Quero falar com uma pessoa de verdade, não um robô") como `parafrase`, "Como recupero minha cenha?" como `typo` (esperado "Como recupero minha senha?"), "Quais formas de pagamento vocês aceitam?" como `caso_facil` (esperado "Quais formas de pagamento são aceitas?"), e "Qual a previsão do tempo amanhã em Marte?" e "Vocês vendem carros usados?" como `sem_match`. Used by: CLI-EVAL-03, REPO-HOLDOUT-02.
 - `backend/scripts/seed_faq.py` — a fonte do seed, com as 6 categorias, as 50 perguntas e `PARAFRASES_DO_SEED`, as 5 paráfrases de cada pergunta. Used by: REPO-HOLDOUT-01, REPO-HOLDOUT-02, REPO-PARAFRASES-01, REPO-CALIB-01, CLI-SEED-01, CLI-SEED-02.
-- `backend/tests/fakes/similares_confirmacao.json` — os cossenos programados do dublê: lista JSON com três objetos, todos com o `alvo` `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`: `quanto tempo leva pra entregar` com `cosseno` 0.62, `em quanto tempo o pedido chega` com 0.75 e `o pedido demora a chegar` com 0.50. Used by: API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05, API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08.
+- `backend/tests/fakes/similares_confirmacao.json` — os cossenos programados do dublê: lista JSON com três objetos, todos com o `alvo` `qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao`: `quanto tempo leva pra entregar` com `cosseno` 0.62, `em quanto tempo o pedido chega` com 0.75 e `o pedido demora a chegar` com 0.50. Used by: API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05, API-CONFIRM-06, API-CONFIRM-07, API-CONFIRM-08, CLI-EVAL-07, CLI-EVAL-08.
+- `backend/tests/fakes/eval_posicoes_fuzzy.json` — os casos de posição do fuzzy: lista JSON com 6 objetos no formato do gabarito, nesta ordem: "Como recupero minha cenha?" (`typo`, esperado "Como recupero minha senha?"); "Depois que finalizo a compra, o número do meu cartão fica guardado nos servidores de vocês?" (`parafrase`, esperado "Vocês armazenam os dados do meu cartão de crédito?"); "Esqueci minha senha, e agora?" (`parafrase`, esperado "Como recupero minha senha?"); "Meu pedido não chegou na data combinada, e agora?" (`parafrase`, esperado "O que faço se o pedido não chegou no prazo?"); "Quero ter em mãos um arquivo com tudo que a loja tem registrado sobre mim, histórico, endereços e o resto, sem precisar apagar nada. Tem como baixar?" (`parafrase`, esperado "Como faço para baixar uma cópia dos meus dados?"); "Vocês vendem carros usados?" (`sem_match`, esperado `null`). Used by: CLI-EVAL-05, CLI-EVAL-06.
+- `backend/tests/fakes/eval_posicoes_embedding.json` — os casos de posição do `embedding`: lista JSON com 4 objetos no formato do gabarito, nesta ordem: "quero criar um perfil no site" (`parafrase`, esperado "Como eu cadastro uma conta nova?"); "Quanto tempo leva pra entregar?" (`parafrase`, esperado "Qual o prazo de entrega?"); "Esqueci minha senha, e agora?" (`parafrase`, esperado "Como recupero minha senha?"); "Vocês vendem carros usados?" (`sem_match`, esperado `null`). Used by: CLI-EVAL-07, CLI-EVAL-08.
 - `docs/similarity_eval_output.txt` — a saída bruta das avaliações, com o resultado da terceira rodada do conjunto inédito anexado sob um cabeçalho que contém `similarity_holdout_v3_dataset.json`. Used by: REPO-HOLDOUT-03.
 - `README.md` e `.env.example` — documentação e configuração de exemplo da raiz. Used by: REPO-DOCS-01.
 - `backend/scripts/nao_existe.json` — nenhum arquivo existe neste caminho. Used by: CLI-EVAL-04.
@@ -74,6 +76,7 @@ Cada gate precisa passar para a feature ser considerada pronta.
 | Com `--dataset backend/scripts/similarity_holdout_v3_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base. | CLI-EVAL-02 |
 | O histórico do git mostra o arquivo da terceira rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`. | REPO-HOLDOUT-03 |
 | O conjunto inédito da terceira rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual, depois de `normalize_text`, aos 21 casos do gabarito, aos 9 de 04/12, aos 60 das duas primeiras rodadas, aos 64 do conjunto de calibração nem às 250 paráfrases dos itens. | REPO-HOLDOUT-01, REPO-HOLDOUT-02 |
+| Em qualquer conjunto, `scripts.eval_similarity` mostra, para cada caso com item esperado, a posição dele entre os 5 de maior score (`posição 1` a `posição 5`, ou `fora dos 5`), e, no resumo, o Hit@1 e o Hit@5 desses casos. Num caso em que o item certo fica em 2º, o resumo conta o caso no Hit@5 e não no Hit@1. Nos casos `sem_match`, nenhuma posição é mostrada nem contada. | CLI-EVAL-05, CLI-EVAL-06, CLI-EVAL-07, CLI-EVAL-08 |
 | Cada um dos 50 itens do seed tem 5 paráfrases, e o score de um item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele: uma pergunta idêntica a uma paráfrase devolve o item dela com score 1,0. | REPO-PARAFRASES-01, CLI-SEED-01, API-PARAFRASE-01 |
 | O embedding de cada item vem do texto normalizado da pergunta seguida da resposta. Mudar a pergunta ou a resposta de um item invalida o vetor dele e apaga as paráfrases dele; mudar só a categoria ou o estado ativo mantém os dois. | API-BATCH-01, CLI-PREGEN-01, API-INVALIDATE-01, API-INVALIDATE-02, API-INVALIDATE-03, API-INVALIDATE-04, CLI-MIGRATE-01 |
 | Com score de 0,55 a 0,70, o chat responde com o item só quando a confirmação devolve `SIM`; com `NAO` ou outra resposta, responde "não encontrei". Com score de 0,70 ou mais, ou abaixo de 0,55, a confirmação não é chamada. | API-CONFIRM-01, API-CONFIRM-02, API-CONFIRM-03, API-CONFIRM-04, API-CONFIRM-05 |
@@ -541,6 +544,58 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - stderr contém `Arquivo de dataset não encontrado: backend/scripts/nao_existe.json`
   - o log do dublê não tem nenhuma requisição
 
+### Posição do item certo na avaliação
+
+#### `CLI-EVAL-05` — posição do item certo no fuzzy, caso a caso
+- given: `SIMILARITY_BACKEND=fuzzy`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê recém-iniciado sem opções de falha; `seed-50-sem-vetor`
+- when: `python -m scripts.eval_similarity --dataset backend/tests/fakes/eval_posicoes_fuzzy.json`
+- then:
+  - a linha da tabela por caso cuja coluna "Pergunta" é `{pergunta}` mostra `{acerto}` na coluna "Acerto"
+  - a mesma linha mostra `{posicao}` na coluna "Posição"
+- cases: (definition: PRD §6 F01, "Script de avaliação": `posição 1` a `posição 5` ou `fora dos 5` para casos com item esperado; nenhuma posição em `sem_match`)
+  | pergunta | acerto | posicao |
+  |---|---|---|
+  | `Como recupero minha cenha?` | `OK` | `posição 1` |
+  | `Depois que finalizo a compra, o número do meu` | `FALHOU` | `posição 1` |
+  | `Esqueci minha senha, e agora?` | `FALHOU` | `posição 2` |
+  | `Meu pedido não chegou na data combinada, e ag` | `FALHOU` | `posição 5` |
+  | `Quero ter em mãos um arquivo com tudo que a l` | `FALHOU` | `fora dos 5` |
+  | `Vocês vendem carros usados?` | `OK` | `-` |
+- notes: a coluna "Pergunta" mostra os 45 primeiros caracteres da pergunta. A 2ª linha é o item certo em 1º cortado pelo limiar (0,5362 abaixo de 0,55); a 3ª e a 4ª têm outro item respondido na frente do certo; a 5ª é a fronteira logo depois do 5º.
+
+#### `CLI-EVAL-06` — Hit@1 e Hit@5 no fuzzy
+- given: `SIMILARITY_BACKEND=fuzzy`, `SIMILARITY_THRESHOLD=0.55`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê recém-iniciado sem opções de falha; `seed-50-sem-vetor`
+- when: `python -m scripts.eval_similarity --dataset backend/tests/fakes/eval_posicoes_fuzzy.json`
+- then:
+  - código de saída 0
+  - a primeira linha de stdout é `Dataset: eval_posicoes_fuzzy.json (6 casos)`
+  - stdout contém a linha `Hit@1: 2/5 · Hit@5: 4/5`
+  - o log do dublê não tem nenhuma requisição
+
+#### `CLI-EVAL-07` — posição do item certo no embedding, caso a caso
+- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `DIRECT_ANSWER_THRESHOLD=0.70`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê recém-iniciado com `--similares tests/fakes/similares_confirmacao.json --confirm-answer NAO`; `seed-50-sem-vetor`
+- when: `python -m scripts.eval_similarity --dataset backend/tests/fakes/eval_posicoes_embedding.json`
+- then:
+  - a linha da tabela por caso cuja coluna "Pergunta" é `{pergunta}` mostra `{acerto}` na coluna "Acerto"
+  - a mesma linha mostra `{posicao}` na coluna "Posição"
+- cases: (definition: PRD §6 F01, "Script de avaliação": `posição 1` a `posição 5` ou `fora dos 5` para casos com item esperado; nenhuma posição em `sem_match`)
+  | pergunta | acerto | posicao |
+  |---|---|---|
+  | `quero criar um perfil no site` | `OK` | `posição 1` |
+  | `Quanto tempo leva pra entregar?` | `FALHOU` | `posição 1` |
+  | `Esqueci minha senha, e agora?` | `FALHOU` | `fora dos 5` |
+  | `Vocês vendem carros usados?` | `OK` | `-` |
+- notes: o score de cada item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele. A 1ª linha é igual a uma paráfrase do item (score 1,0, sem confirmação); a 2ª tem 0,62, e a confirmação `NAO` corta a resposta; a 3ª fica em 23º com os vetores do dublê.
+
+#### `CLI-EVAL-08` — Hit@1 e Hit@5 no embedding, sem confirmação no ranking
+- given: `SIMILARITY_BACKEND=embedding`, `SIMILARITY_THRESHOLD=0.55`, `DIRECT_ANSWER_THRESHOLD=0.70`, `OPENAI_API_KEY=sk-test-stub` e `OPENAI_BASE_URL` apontando para o dublê recém-iniciado com `--similares tests/fakes/similares_confirmacao.json --confirm-answer NAO`; `seed-50-sem-vetor`
+- when: `python -m scripts.eval_similarity --dataset backend/tests/fakes/eval_posicoes_embedding.json`
+- then:
+  - código de saída 0
+  - a primeira linha de stdout é `Dataset: eval_posicoes_embedding.json (4 casos)`
+  - stdout contém a linha `Hit@1: 2/3 · Hit@5: 2/3`
+  - o log de confirmações do dublê tem exatamente 1 requisição
+
 ## Repository
 
 **Verification mode:** Read the versioned files and the git history of a full clone of the repository; assert file content and commit ancestry. No process of the system needs to run.
@@ -600,7 +655,7 @@ Consumidores fora desta feature: F02 (cache de embedding por hash, que envolve o
   - os dois commits existem
   - são commits diferentes
   - `git merge-base --is-ancestor <commit do arquivo> <commit do resultado>` termina com código 0
-- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto da terceira rodada com a API paga e commita a saída (etapa 32 do plano).
+- notes: owner-executed; manual acceptance — confere o registro da rodada de `CLI-EVAL-02` em `docs/similarity_eval_output.txt`, que só existe depois que o dono roda o conjunto da terceira rodada com a API paga e commita a saída (etapa 35 do plano).
 
 #### `REPO-HOLDOUT-04` — a revisão dos rótulos cobre os 30 casos sem expor as perguntas
 - given: `backend/scripts/similarity_holdout_v3_dataset.json` e `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` versionados

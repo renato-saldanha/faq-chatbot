@@ -4,8 +4,8 @@
 - Python 3.11 com as dependências de `backend/requirements.txt` (nenhuma dependência nova; o SDK `openai==1.58.1` já lê `OPENAI_BASE_URL` e já tem `chat.completions`).
 - PostgreSQL 16 com pgvector, migrado (`alembic upgrade head`) e com o seed de 50 itens e 250 paráfrases, para rodar o backend e os comandos localmente (serviço `postgres` do Docker Compose).
 - Variáveis: `SIMILARITY_BACKEND`, `SIMILARITY_THRESHOLD`, `FALLBACK_SIMILARITY_THRESHOLD` (padrão `0.72`), `DIRECT_ANSWER_THRESHOLD` (nova, padrão `0.70`), `VERIFICATION_MODEL` (nova, padrão `gpt-4.1-mini`), `OPENAI_API_KEY`, `OPENAI_MODEL`; `OPENAI_BASE_URL` apontando para o dublê local sempre que a API real não deve ser chamada.
-- Para a Stage 8: uma chave da OpenAI fornecida pelo dono do projeto, com acesso ao modelo de embeddings e ao modelo da confirmação (a medição é paga), e a stack local com o seed.
-- Cada conjunto inédito entra num commit anterior a qualquer medição dele. Os da primeira e da segunda rodadas já foram medidos e gastos; o da terceira rodada é escrito e revisado por agentes de contexto novo na Stage 7, e só a Stage 8 o mede. Quem implementa as Stages 5 e 6 não lê as perguntas dele.
+- Para a Stage 9: uma chave da OpenAI fornecida pelo dono do projeto, com acesso ao modelo de embeddings e ao modelo da confirmação (a medição é paga), e a stack local com o seed.
+- Cada conjunto inédito entra num commit anterior a qualquer medição dele. Os da primeira e da segunda rodadas já foram medidos e gastos; o da terceira rodada é escrito e revisado por agentes de contexto novo na Stage 7, e só a Stage 9 o mede. Quem implementa as Stages 5 e 6 não lê as perguntas dele.
 
 ### Stage 1: Configuração, cliente e gerador em lote
 
@@ -83,8 +83,16 @@
 
 **31. Documentação** - Registrar as duas variáveis novas na tabela do README e no `.env.example`, descrever na seção de deploy a ordem das migrations, do seed (que completa as paráfrases) e da pré-geração, e atualizar as convenções de arquitetura sobre as paráfrases e a confirmação. Ver spec, seção 4 (Documentação e configuração).
 
-### Stage 8: Medição e demo publicada (owner)
+### Stage 8: Posição do item certo na avaliação
 
-**32. Rodadas com a OpenAI real** - Com a chave fornecida pelo dono do projeto e a stack local com o seed, rodar o gabarito atual e o conjunto da terceira rodada com a busca semântica e a confirmação, e anexar a saída bruta das duas rodadas ao arquivo de saídas da avaliação, num commit posterior ao do conjunto da terceira rodada. Se uma meta não for atingida, diagnosticar e documentar cada falha sem ajustar limiar, seed, prompt ou parâmetro. Ver spec, Assumptions 13, 14 e 33.
+**32. Ranking nos serviços de similaridade** - Acrescentar a todos os serviços de busca um ranking dos itens ativos de maior score, sem limiar, com a camada de confirmação repassando ao primário sem consultar o modelo e o fallback léxico respondendo pelo ranking do fuzzy quando a OpenAI falha; a busca do chat não muda. É zona vermelha (busca e fallback). Ver spec, decisão D30 e seção 2.
 
-**33. Demo publicada** - Só com as metas da etapa 32 atingidas: aplicar as migrations no banco da demo, rodar o seed para completar as paráfrases e conferir no próprio banco que os vetores ficaram nulos e que as paráfrases existem, configurar as variáveis da busca semântica no projeto do backend na Vercel, publicar e medir no navegador a primeira consulta depois de zerar os vetores. Ver spec, Assumptions 14, 17, 18, 22 e 32.
+**33. Ranking do embedding no repositório** - Acrescentar ao repositório de FAQ a consulta que devolve os itens de menor distância, cada um pela menor distância entre o vetor dele e os das paráfrases, sem tocar na consulta do chat. Ver spec, decisão D31 e seção 6.1.
+
+**34. Posição e Hit@k na avaliação** - Fazer o script de avaliação pedir o ranking de cada caso depois da resposta, mostrar a posição do item esperado e imprimir o Hit@1 e o Hit@5 no fim; versionar os dois arquivos de casos dos itens de posição e descrever a saída nova no README e o ranking nas convenções de arquitetura. Ver spec, decisões D32 e D33 e seções 4, 5.3 e 6.2.
+
+### Stage 9: Medição e demo publicada (owner)
+
+**35. Rodadas com a OpenAI real** - Com a chave fornecida pelo dono do projeto e a stack local com o seed, rodar o gabarito atual e o conjunto da terceira rodada com a busca semântica e a confirmação, e anexar a saída bruta das duas rodadas ao arquivo de saídas da avaliação, num commit posterior ao do conjunto da terceira rodada; a saída já traz a posição do item certo e o Hit@k de cada rodada. Se uma meta não for atingida, diagnosticar e documentar cada falha sem ajustar limiar, seed, prompt ou parâmetro. Ver spec, Assumptions 13, 14 e 33.
+
+**36. Demo publicada** - Só com as metas da etapa 35 atingidas: aplicar as migrations no banco da demo, rodar o seed para completar as paráfrases e conferir no próprio banco que os vetores ficaram nulos e que as paráfrases existem, configurar as variáveis da busca semântica no projeto do backend na Vercel, publicar e medir no navegador a primeira consulta depois de zerar os vetores. Ver spec, Assumptions 14, 17, 18, 22 e 32.

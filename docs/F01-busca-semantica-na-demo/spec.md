@@ -24,6 +24,7 @@
 - Conjunto de calibração `backend/scripts/similarity_calibration_dataset.json` (48 paráfrases longas, 8 por categoria, e 16 perguntas fora da base), que serve para escolher limiares e não mede as metas.
 - Conjunto inédito da primeira rodada `backend/scripts/similarity_holdout_dataset.json` (30 casos, medido e gasto), da segunda rodada `backend/scripts/similarity_holdout_v2_dataset.json` (30 casos, medido e gasto), da terceira rodada `backend/scripts/similarity_holdout_v3_dataset.json` (30 casos, escrito e revisado por agentes de contexto novo e versionado antes de qualquer medição, com o registro da revisão em `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md`) e conjunto dos 9 casos de 04/12 `backend/scripts/similarity_demo_0412_dataset.json`, no formato do gabarito atual.
 - `scripts.eval_similarity --dataset <caminho>` (sem o parâmetro, usa o gabarito atual), com o cabeçalho do dataset e a coluna "Item errado" no resumo.
+- Posição do item certo na avaliação: `scripts.eval_similarity` mostra, em cada caso com item esperado, a posição dele entre os 5 itens ativos de maior score do backend configurado, sem limiar nem confirmação (`posição 1` a `posição 5`, ou `fora dos 5`), e o resumo traz o Hit@1 e o Hit@5 desses casos. O ranking vem de um método novo dos serviços de similaridade (`ranking`, D30), sem mudar o `find_best_match` nem a consulta do chat.
 - Rodadas de medição com a OpenAI real (gabarito e conjunto inédito da terceira rodada) anexadas a `docs/similarity_eval_output.txt`, num commit posterior ao commit que versiona esse conjunto. A primeira e a segunda rodadas já estão registradas no mesmo arquivo.
 - Dublê local da API da OpenAI (`backend/tests/fakes/openai_embeddings_stub.py`), com o endpoint de embeddings e o de confirmação (`/v1/chat/completions`), ligado ao backend pela variável `OPENAI_BASE_URL` que o SDK da OpenAI já lê, para exercitar o comportamento sem custo e sem chamar a API real.
 - Documentação: `FALLBACK_SIMILARITY_THRESHOLD`, `DIRECT_ANSWER_THRESHOLD` e `VERIFICATION_MODEL` na tabela de variáveis do README e no `.env.example`; o comando de pré-geração na seção de deploy do README, com o aviso de que a migration `0002` zera os vetores e de que o seed completa as paráfrases; o texto do vetor do item, as paráfrases, a confirmação e a invalidação nas convenções de arquitetura.
@@ -57,7 +58,7 @@
 | Capabilities: conjunto de calibração | Seção 3 (D27), seção 6.2 |
 | Capabilities: geração em lote | Seção 3 (D1 a D5 e D20), seção 5.4, seção 6.1 |
 | Capabilities: comando de pré-geração | Seção 5.2 |
-| Capabilities: conjunto inédito, script de avaliação, metas de qualidade | Seção 5.3, seção 6.2, seção 3 (D11 a D13 e D28) |
+| Capabilities: conjunto inédito, script de avaliação, metas de qualidade | Seção 5.3, seção 6.2, seção 3 (D11 a D13, D28 e D30 a D33), seção 6.1 (consulta do ranking) |
 | Capabilities: metas de latência, chave de API | Seção 3 (D3 e D24), Assumptions |
 | Capabilities: documentação | Seção 4 (README, `.env.example`) |
 | Experience 1 a 7 | Seção 2 (fluxo), seções 5.1 e 5.2 |
@@ -83,6 +84,8 @@ Componentes afetados (todos no backend; frontend sem mudança):
 - `backend/tests/fakes/openai_embeddings_stub.py` (novo): dublê HTTP da API de embeddings e da confirmação; `backend/tests/fakes/similares_confirmacao.json` (novo): cossenos programados para os cenários da faixa.
 - `backend/tests/fakes/prepare_state.py` (novo): preparador dos estados de `Persistent state` do contrato.
 - `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` (novo): registro da revisão dos rótulos da terceira rodada.
+- `backend/app/services/similarity_service.py` e `backend/app/repositories/faq_repository.py`, mais uma vez: o método `ranking` em todos os serviços (D30) e a consulta `rank_by_embedding` (D31), usados só pelo `eval_similarity`.
+- `backend/tests/fakes/eval_posicoes_fuzzy.json` e `backend/tests/fakes/eval_posicoes_embedding.json` (novos): casos dos itens de posição do contrato (D33).
 
 ```mermaid
 graph TD
@@ -117,6 +120,8 @@ Fluxo da consulta com `embedding` (Experience 1 a 6):
 
 Com o `hybrid`, o passo 2 gera só os itens (sem paráfrases), o passo 4 continua sendo o cálculo híbrido atual, em Python, sobre os vetores dos itens, e os passos 5 e 6 valem como acima.
 
+Ranking da avaliação (D30, D31): o `eval_similarity` chama `find_best_match` (o resultado do chat, cronometrado como antes) e depois `ranking(pergunta, repo, 5)` no mesmo serviço. Com o `embedding`, o ranking gera os vetores pendentes como no passo 2, gera de novo o vetor da pergunta (passo 3) e pede ao Postgres os 5 itens de menor distância, cada um pela menor distância entre o vetor dele e os das paráfrases. A camada de confirmação repassa o ranking ao primário sem consultar o modelo. O fallback, com uma falha da OpenAI, registra `Falha na API OpenAI em ranking, usando fallback fuzzy` e devolve o ranking do fuzzy. O chat (`POST /api/chat/ask`) não chama o ranking.
+
 ## 3. Technical Decisions
 
 | Decision | Chosen Approach | Alternative Considered | Trade-off |
@@ -132,7 +137,7 @@ Com o `hybrid`, o passo 2 gera só os itens (sem paráfrases), o passo 4 continu
 | D9. Comando de pré-geração | `scripts/gerar_embeddings.py` verifica a chave antes de abrir o banco; considera só itens ativos; sucesso em stdout, erros em stderr; não depende de `SIMILARITY_BACKEND`. | Exigir `SIMILARITY_BACKEND=embedding`. | O dono do projeto pode pré-gerar antes de trocar o backend da demo. |
 | D10. Casos de 04/12 versionados | `backend/scripts/similarity_demo_0412_dataset.json`, no formato do gabarito: 5 `parafrase`, 1 `typo`, 1 `caso_facil` ("Quais formas de pagamento vocês aceitam?") e 2 `sem_match`. | Lista embutida num teste. | Arquivo legível por `eval_similarity --dataset` e reaproveitável depois. |
 | D11. `--dataset` | `argparse`; o caminho vale como foi dado (relativo ao diretório atual ou absoluto); se não existir e começar com `backend/`, o prefixo é removido e o resto é resolvido a partir da raiz do backend. Arquivo inexistente: código 2 e `Arquivo de dataset não encontrado: <caminho dado>` em stderr, antes de abrir o banco. | Aceitar só caminho relativo a `backend/`. | O comando do PRD (`--dataset backend/scripts/similarity_holdout_v3_dataset.json`) funciona rodando de `backend/`, como os demais scripts, e dentro do container (`/app`). |
-| D12. Saída do `eval_similarity` | Primeira linha `Dataset: <nome do arquivo> (<n> casos)`. A tabela por caso não muda. O resumo por categoria ganha a coluna "Item errado" (respondido com um item diferente do esperado; em `sem_match`, qualquer resposta conta). A linha `TOTAL` também mostra o total de itens errados. Código de saída 0 sempre que a rodada termina. | Uma seção separada de itens errados. | Mantém a leitura das rodadas antigas e mostra numa linha as três metas do conjunto inédito. |
+| D12. Saída do `eval_similarity` | Primeira linha `Dataset: <nome do arquivo> (<n> casos)`. A tabela por caso ganha a coluna "Posição" (D32). O resumo por categoria ganha a coluna "Item errado" (respondido com um item diferente do esperado; em `sem_match`, qualquer resposta conta). A linha `TOTAL` também mostra o total de itens errados. Código de saída 0 sempre que a rodada termina. | Uma seção separada de itens errados. | Mantém a leitura das rodadas antigas e mostra numa linha as três metas do conjunto inédito. |
 | D13. Originalidade do conjunto inédito | Comparação depois de `normalize_text` (minúsculas, sem acentos, sem pontuação) contra os 21 casos do gabarito, os 9 de 04/12, os casos das rodadas anteriores (na terceira rodada, os 60 da primeira e da segunda), os 64 do conjunto de calibração e as 250 paráfrases dos itens (na terceira rodada), e entre os próprios 30 casos. Categoria de uma paráfrase é a categoria, no seed, da pergunta esperada. | Igualdade literal. | Uma variação só de pontuação ou acento não conta como pergunta nova. |
 | D14. Texto do vetor do item | Função pública `texto_do_item(pergunta: str, resposta: str) -> str` em `app/services/similarity_service.py`, ao lado de `normalize_text`, que devolve `normalize_text(f"{pergunta} {resposta}")`. `ensure_embeddings`, `scripts/gerar_embeddings.py` e `tests/fakes/prepare_state.py` a usam; F07 vai usá-la na gravação e na restauração. `vector_for` não muda: a pergunta do visitante vai sozinha ao gerador. | Um modelo com rótulos ("Pergunta: … Resposta: …") ou outro separador. | É a forma medida no experimento de calibração (30 de 30 no gabarito e nos casos de 04/12; menor acerto 0,5701, maior score fora da base 0,3656). `normalize_text` remove a pontuação, então um separador não sobreviveria. Um ponto só evita que busca, pré-geração e estados de teste divirjam. |
 | D15. Invalidação na edição | `FaqRepository.update` zera `embedding` quando a `pergunta` ou a `resposta` recebida difere, letra a letra, da gravada (hoje a condição só olha a pergunta). Mudar só `categoria_id` ou `ativo` mantém o vetor. | Comparar os textos normalizados (`texto_do_item`), para não invalidar por mudança só de pontuação ou de maiúsculas. | A comparação literal fica no repositório, onde a regra da pergunta já está, sem o repositório conhecer o serviço (`docs/ARQUITETURA.md`); uma regeneração desnecessária custa um texto num lote. |
@@ -150,8 +155,25 @@ Com o `hybrid`, o passo 2 gera só os itens (sem paráfrases), o passo 4 continu
 | D27. Conjunto de calibração | `backend/scripts/similarity_calibration_dataset.json`, igual ao `dev_set.json` do experimento: 64 casos no formato do gabarito, 48 `parafrase` (8 por categoria) e 16 `sem_match`, escritos por um agente sem acesso às paráfrases dos itens. Versionado só como registro do que escolheu os limiares; nenhum teste mede metas com ele. | Não versionar. | A escolha de 0,55 e 0,70 fica reproduzível; e a originalidade da terceira rodada (D13) pode ser conferida contra ele. |
 | D28. Protocolo da terceira rodada | Um agente de contexto novo escreve `similarity_holdout_v3_dataset.json` a partir de uma lista dos 50 itens (pergunta, resposta e categoria), sem acesso às paráfrases, ao conjunto de calibração nem às rodadas anteriores, seguindo as regras de D13 e da seção 6.2. Um segundo agente de contexto novo confere cada caso: numa `parafrase`, se a resposta do item esperado responde a pergunta; numa `sem_match`, se nenhum item responde. Caso reprovado volta ao primeiro agente, que o reescreve, até a revisão aprovar os 30. O registro `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` tem uma tabela `caso \| tipo \| veredito` com os 30 casos na ordem do arquivo, sem o texto das perguntas, e o veredito final é `responde` em toda `parafrase` e `nenhum item responde` em toda `sem_match`. Os dois arquivos entram num commit anterior à primeira medição. Quem implementa a busca não lê as perguntas antes da medição: os testes do conjunto imprimem só contagens. | O mesmo agente escreve e revisa; ou quem implementa escreve. | Ataca o erro da segunda rodada (4 casos com item esperado que não responde a pergunta) e mantém o conjunto inédito para quem ajustou a busca (Regra 2). |
 | D29. Estados do contrato | Os estados `seed-50-*` incluem as 250 paráfrases do seed; em `seed-50-com-vetor`, o vetor de cada paráfrase é `vetor_para(normalize_text(texto))`, o mesmo que o dublê devolve para o texto. Estados novos: `base-vazia` (migrada até a cabeça, sem categorias, itens nem paráfrases) e `base-sem-parafrases` (os 50 itens do seed sem nenhuma paráfrase, com a resposta de "Qual o prazo de entrega?" trocada por "O prazo padrão é de 3 a 7 dias úteis, dependendo da sua região."). | Estados sem paráfrases. | Os itens do contrato exercitam a base que a demo vai ter; `base-sem-parafrases` reproduz a demo atual (populada antes desta feature) com um item editado. |
+| D30. Ranking nos serviços | Método abstrato `ranking(pergunta, faq_repository, k) -> list[Candidato]` em `SimilarityService`; `Candidato` (`@dataclass(frozen=True)`: `faq_item_id: int`, `score: float`). Devolve até `k` itens ativos, do maior score para o menor, empate pelo menor `faq_item_id`, sem limiar; pergunta vazia depois de `normalize_text` ou nenhum item ativo → `[]`. Fuzzy: `token_sort_ratio` sobre todos os itens ativos. Embedding: `ensure_embeddings(..., incluir_parafrases=True)`, `vector_for` e `rank_by_embedding` (D31), com score = 1 − distância. Hybrid: `ensure_embeddings` só dos itens e a fórmula atual com `ALPHA`. Confirmação: repassa ao primário, sem chamar o verificador. Fallback: `APIError` ou `RespostaForaDoFormato` do primário → `_registrar_aviso(logger, "Falha na API OpenAI em ranking, usando fallback fuzzy: %s", motivo)` e o ranking do fuzzy de fallback. `find_best_match` e `find_nearest_by_embedding` não mudam (decisão do dono de 2026-12-07). | `find_best_match` passar a ser `ranking(k=1)` mais o limiar; ou o ranking calculado no próprio script. | A busca do chat fica igual e a zona vermelha muda só por acréscimo. Em troca, duas consultas parecidas convivem no repositório e no fuzzy, e o `embedding` gera o vetor da pergunta duas vezes por caso na avaliação (cerca de 10 tokens a mais por caso). |
+| D31. Ranking no repositório | `FaqRepository.rank_by_embedding(query_vector, candidate_ids, limit) -> list[tuple[int, float]]` (`faq_item_id`, menor distância): o mesmo `UNION ALL` de D22, com `GROUP BY faq_item_id`, `MIN(distancia)`, `ORDER BY` distância e `faq_item_id`, e `LIMIT` como parâmetro (SQL na seção 6.1). Itens sem vetor e sem paráfrase com vetor ficam de fora. | Reaproveitar `find_nearest_by_embedding` com `limit` variável. | Mantém intocada a consulta do chat (D30). O `limit` chega sempre como parâmetro, nunca interpolado. |
+| D32. Posição e Hit@k no `eval_similarity` | Constante `TAMANHO_DO_RANKING = 5` no topo do script. Para cada caso, depois do `find_best_match` cronometrado, `ranking(pergunta, repo, TAMANHO_DO_RANKING)`. A posição é a do item esperado na lista (1 a 5) ou `fora dos 5`; caso sem item esperado (`sem_match`, ou pergunta esperada que não existe no banco) → `-`. A tabela por caso ganha a coluna "Posição" entre "Score" e "Latência", com `posição <n>`, `fora dos 5` ou `-`. Depois da latência média, a linha `Hit@1: <a>/<n> · Hit@5: <b>/<n>`, com `n` = casos com item esperado; sem nenhum, `Hit@1: 0/0 · Hit@5: 0/0`. A latência continua medindo só o `find_best_match`. | Mostrar também o score do item esperado; ou Hit@k por categoria. | Uma coluna e uma linha a mais, sem mudar as linhas que as rodadas anteriores já registraram (cabeçalho, resumo por categoria, `TOTAL`). |
+| D33. Casos dos itens de posição | `backend/tests/fakes/eval_posicoes_fuzzy.json` (6 casos) e `backend/tests/fakes/eval_posicoes_embedding.json` (4 casos), no formato da seção 6.2, ao lado de `similares_confirmacao.json`. As perguntas do fuzzy vêm do gabarito, dos 9 de 04/12, da primeira e da segunda rodadas e da calibração, escolhidas pelas sondas para cair nas posições 1, 2, 5 e 6 sem empate na fronteira; nenhuma vem da terceira rodada, que quem implementa não lê. O caso programado do embedding reaproveita `quanto tempo leva pra entregar` (0,62) de `similares_confirmacao.json`. | Um dublê com vários alvos por texto, para pôr o item certo em qualquer posição com o `embedding`. | O fuzzy é determinístico sobre o texto do seed e dá as posições 2, 5 e 6 sem mudar o dublê; o `embedding` cobre a consulta nova com as posições 1 e "fora dos 5", que o dublê já produz. |
 
 **Changes from the previous version**
+
+Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `38d1c98` (head da PR #36, branch `feat/F01-integracao`). Entradas que mudaram: a revisão do PRD desta regeneração (§5, §6 "Script de avaliação" e §9 de F01: posição do item certo e Hit@1/Hit@5), a decisão do dono de 2026-12-07 (ranking por método novo, com a busca do chat intocada) e o template da skill, que passou a exigir a tabela *Project rules applied*. As demais escolhas da versão anterior seguem iguais.
+
+| Escolha | Antes | Agora | Entrada que mudou |
+|---|---|---|---|
+| Tabela por caso do `eval_similarity` (D12) | sem mudança | ganha a coluna "Posição" (D32) | PRD §6 F01, "Script de avaliação" |
+| Ranking (D30, D31, novas) | só o melhor item | `ranking` em todos os serviços e `rank_by_embedding`, usados só pela avaliação | PRD §6 F01; decisão do dono de 2026-12-07 |
+| Itens e entradas novos | — | CLI-EVAL-05 a 08; `eval_posicoes_fuzzy.json` e `eval_posicoes_embedding.json` (D33); `seed-50-sem-vetor` e `similares_confirmacao.json` passam a servir também a eles | critério novo do PRD §9 |
+| Plano | 8 etapas, 33 passos | 9 etapas, 36 passos: entra a Stage 8 (posição do item certo), e a do dono passa a ser a Stage 9, com os passos 35 e 36 | PRD revisado; a etapa do dono continua a última |
+| Nota de REPO-HOLDOUT-03 e Assumptions 29 e 36 | etapa 32; 8 etapas e 33 passos | etapa 35; 9 etapas e 36 passos | renumeração do plano |
+| Tabela *Project rules applied* | ausente | presente, nesta seção | template da skill (Step 4.1) |
+
+**Mudanças da terceira regeneração (registro)**
 
 Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `7ed855d` (os mesmos de `647c2c8`, onde esta regeneração começou). Entradas que mudaram: a revisão do PRD no commit `860537e` (paráfrases por item, confirmação na faixa intermediária, conjunto de calibração e terceira rodada do conjunto inédito), as regras do projeto no commit `647c2c8` e três decisões do dono em 2026-12-05: só os itens do seed têm paráfrases; a falha da confirmação responde "não encontrei", sem `fuzzy`; e a terceira rodada é escrita por um agente e revisada por outro. A versão de antes desta (commit `be2b729`) está registrada na tabela de mudanças do commit `7ed855d`.
 
@@ -174,6 +196,35 @@ Versão anterior lida: `spec.md`, `plan.md` e `contract.md` do commit `7ed855d` 
 | Resposta fora do formato da API e falha do destino do log | o SDK devolvia o corpo sem validar (um 200 com HTML virava erro 500), e só a confirmação protegia o próprio log | `RespostaForaDoFormato` (seção 5.4): o gerador cai no fuzzy e a confirmação dá "não encontrei"; o log do fallback também sobrevive à falha do destino; só o `SIM` em ASCII confirma | revisão de contexto novo da PR #36 (Regra 1) |
 | Falha do destino do log pelo `handleError`; resposta fora do formato no `gerar_embeddings`; vetores em base64 | o aviso era registrado dentro do `except`, e um `StreamHandler` com stream que falha imprimia no stderr a exceção da API com a mensagem; o comando de pré-geração só tratava a `openai.APIError`; os testes só serviam vetores como listas de floats | o aviso sai depois do `except` (seção 5.4); o comando trata a `RespostaForaDoFormato` como a `openai.APIError` (seção 5.2); um teste fixa o caminho do base64, o formato que o SDK pede com o numpy instalado | 2ª revisão de contexto novo da PR #36 (Regras 1 e 22) |
 | Assumptions 13, 14, 16, 21 e 22 | segunda rodada; custo só de embeddings; riscos do vetor de pergunta e resposta; migration `0002` na demo | terceira rodada; custo da confirmação; riscos das faixas de 0,55 e 0,70; migrations `0002` e `0003` e o seed na demo | PRD §6 F01 e o experimento (b) |
+
+**Project rules applied**
+
+| Rule | Component | How this spec honors it | Contract item |
+|------|-----------|-------------------------|---------------|
+| `regras-inviolaveis.md` Regra 1 (abaixo do limiar, "não encontrei"; falha da OpenAI cai no fuzzy) | `find_best_match`, `ConfirmingSimilarityService`, `FallbackSimilarityService` | Fuzzy de fallback com 0,72 (D6); sem o `SIM` da confirmação, "não encontrei" (D23, D24); o `ranking` não muda a resposta do chat (D30) | API-FALLBACK-01, API-FALLBACK-02, API-CONFIRM-02, API-CONFIRM-06, CLI-EVAL-03 |
+| `regras-inviolaveis.md` Regra 2 (o conjunto inédito nunca calibra) | conjuntos inéditos e a avaliação | Cada rodada versionada antes da medição (D28); o Hit@k da terceira rodada não ajusta nada (Assumption 37) | REPO-HOLDOUT-03 |
+| `regras-inviolaveis.md` Regra 3 (modelo e dimensão fixos) | `EmbeddingBatchGenerator`, `faq_item.embedding`, `faq_parafrase.embedding` | `text-embedding-3-small`, 1.536 dimensões (D1, D17) | SVC-BATCH-01 |
+| `regras-inviolaveis.md` Regras 11, 15 e 17 (evidência, TDD, revisão de contexto novo) | toda a entrega | Quality gates do contrato; testes da seção 7 escritos antes do código; revisão pelo `revisor-de-pr` | — processo de entrega; nenhuma superfície do produto o observa |
+| `regras-inviolaveis.md` Regra 22 (segredo nunca em saída de ferramenta) | sondas, dublê e rodadas do dono | Sondas e itens automáticos usam `sk-test-stub`; a chave real só entra nas rodadas do dono | — verificado na revisão; nenhuma superfície o observa |
+| `regras-inviolaveis.md` Regra 23 (dado sintético) | arquivos de casos e fixtures | Perguntas e itens sintéticos do seed e dos conjuntos (D33) | — verificado na revisão |
+| `limites-criticos.md` (lote de até 100 textos) | `EmbeddingBatchGenerator` | `BATCH_SIZE = 100` (D2) | SVC-BATCH-02 |
+| `limites-criticos.md` (limiar 0,55; 0,72 no fallback) | `get_similarity_service`, fuzzy de fallback | D6, D7 | API-THRESHOLD-01, API-THRESHOLD-02 |
+| `limites-criticos.md` (latência da primeira consulta até 5 s) | busca com geração pendente | Lotes de 100 e pré-geração (D2, D9) | E2E-DEMO-01 |
+| `limites-criticos.md` (gasto da chave de US$ 1 por mês) | chave da demo | Teto configurado pelo dono na OpenAI (Assumption 18) | — configuração fora do produto (PRD §7) |
+| `limites-criticos.md` (constante nomeada no topo do módulo) | `embedding_generator.py`, `answer_verifier.py`, `eval_similarity.py` | `BATCH_SIZE`, `VERIFICATION_TIMEOUT_SECONDS`, `TAMANHO_DO_RANKING` (D2, D24, D32) | — verificado na revisão |
+| `zonas-vermelhas.md` (busca e fallback) | `similarity_service.py`, `answer_verifier.py`, `faq_repository.py` | Mudança por acréscimo (D30, D31); testes na classe (seção 7); entrega marcada como zona vermelha | — revisão humana obrigatória; o agente não aprova a própria mudança |
+| `zonas-vermelhas.md` (chave da OpenAI e segredos) | `.env*` e variáveis da Vercel | Nenhum arquivo `.env` no diretório dos itens; a chave real só nas rodadas do dono | — revisão humana obrigatória |
+| `arquitetura.md` (camadas) | `ranking`, `rank_by_embedding` | Regra do ranking no serviço; SQL só no repositório (D30, D31) | — verificado na revisão |
+| `arquitetura.md` (gerador único para embeddings) | busca, ranking e comando de pré-geração | Todos chamam o `EmbeddingBatchGenerator` (D1, D5, D30) | API-BATCH-01 |
+| `arquitetura.md` (confirmação só na faixa intermediária) | `ConfirmingSimilarityService`, `ranking` | O verificador só é chamado de 0,55 a 0,70; o ranking não o chama (D23, D30) | API-CONFIRM-04, API-CONFIRM-05, CLI-EVAL-08 |
+| `integracoes.md` (timeout e tentativas limitadas) | cliente OpenAI, `AnswerVerifier` | `timeout=10.0`, `max_retries=0`; confirmação com 5 s (D3, D24) | API-CONFIRM-08 |
+| `integracoes.md` (corpo de terceiro fora do log) | `_motivo_da_falha`, `_registrar_aviso` | Só o tipo e o status, também no aviso do ranking (D30) | API-CONFIRM-06 |
+| `integracoes.md` (endpoint público com limite de taxa) | `POST /api/chat/ask` | O limite atual de 10 por minuto por IP não muda | — limite existente, fora desta feature (F03) |
+| `dados.md` (valor do usuário nunca interpolado) | `find_nearest_by_embedding`, `rank_by_embedding` | Vetor, ids e `limit` como parâmetros (D22, D31) | — verificado na revisão |
+| `dados.md` (migração aplicada nunca editada) | `0002`, `0003` | Migrations novas (D16, D17) | CLI-MIGRATE-01 |
+| `dados.md` (vetor do item e paráfrases) | `texto_do_item`, `faq_parafrase` | D14, D15, D17 a D21 | API-BATCH-01, REPO-PARAFRASES-01, API-INVALIDATE-01, API-INVALIDATE-05 |
+| `testes.md` (OpenAI sempre simulada) | testes automatizados e itens do contrato | Dublê da seção 5.5; os itens com a API paga são do dono | CLI-EVAL-04 |
+| `documentacao.md` (docs no mesmo ciclo) | README, `.env.example`, `docs/ARQUITETURA.md` | Seção 4, "Documentação e configuração" | REPO-DOCS-01 |
 
 **Baseline probes**
 
@@ -1179,6 +1230,184 @@ def s4() -> None:
 {"s1": s1, "s2": s2, "s3": s3, "s4": s4, "s5": s5}[MODE]()
 ```
 
+**Baseline probes da quarta regeneração**
+
+As linhas abaixo rodaram em 2026-12-07 sobre o código da branch `feat/F01-integracao` no commit `38d1c98` (Stages 1 a 7 implementadas), a partir da raiz do repositório, com o Python 3.11 de `backend/.venv` e diretório de trabalho `backend/`, sem `.env`. Nenhuma sonda abre conexão de rede nem banco: o fuzzy roda sobre os 50 itens de `SEED` num repositório falso, e os cossenos do `embedding` são calculados em Python com os vetores do dublê (`vetor_para`, `vetor_com_cosseno`), na mesma conta que o pgvector faz em `float4`; as margens nas fronteiras (o 5º e o item esperado) são de pelo menos 0,02, muito acima do erro de arredondamento. As posições usam o desempate por ordem do seed, a ordem de `id` numa base criada pelo seed; nenhuma posição observada depende dele.
+
+| Item | Claim | Command | Observed (copied) | Verdict |
+|------|-------|---------|-------------------|---------|
+| CLI-EVAL-05 | Precondição: sobre os 50 itens do seed, no ranking do `token_sort_ratio`, o item esperado de cada pergunta fica na posição da coluna `posicao`, sem empate com o vizinho na fronteira | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t1` | `'Como recupero minha cenha?': posição 1 \| 7 maiores: 0.7600 \| 0.5769 \| ...` / `'Depois que finalizo a compra, o número do meu': posição 1 \| 7 maiores: 0.5362 \| 0.4762 \| ...` / `'Esqueci minha senha, e agora?': posição 2 \| 7 maiores: 0.6071 \| 0.5000 \| 0.4615 \| ...` / `'Meu pedido não chegou na data combinada, e ag': posição 5 \| 7 maiores: 0.5714 \| 0.5111 \| 0.5053 \| 0.4946 \| 0.4944 \| 0.4898 \| 0.4872` / `'Quero ter em mãos um arquivo com tudo que a l': fora dos 5 (6º) \| 7 maiores: 0.3810 \| 0.3810 \| 0.3762 \| 0.3737 \| 0.3731 \| 0.3684 \| 0.3655` / `'Vocês vendem carros usados?': - \| 7 maiores: 0.5333 \| ...` | holds |
+| CLI-EVAL-05 | Precondição: com o fuzzy e o limiar 0,55, a resposta do chat de hoje dá `OK` só ao "cenha" e ao "carros usados" | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t2` | `'Como recupero minha cenha?': OK \| obtido: Como recupero minha senha? \| score: 0.7600` / `'Depois que finalizo a compra, o número do meu': FALHOU \| obtido: None \| score: -` / `'Esqueci minha senha, e agora?': FALHOU \| obtido: Como altero minha senha atual? \| score: 0.6071` / `'Meu pedido não chegou na data combinada, e ag': FALHOU \| obtido: A fatura não chegou, o que faço? \| score: 0.5714` / `'Quero ter em mãos um arquivo com tudo que a l': FALHOU \| obtido: None \| score: -` / `'Vocês vendem carros usados?': OK \| obtido: None \| score: -` | holds |
+| CLI-EVAL-06 | Com `SIMILARITY_BACKEND=fuzzy`, a avaliação não chama a OpenAI, e o log do dublê fica vazio | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t1` | `serviço com SIMILARITY_BACKEND=fuzzy: FuzzySimilarityService` | holds (o `ranking` do fuzzy, novo, também não chama a API: D30) |
+| CLI-EVAL-05 a 08 | Precondição: um caminho `backend/tests/fakes/...` dado a partir de `backend/` é resolvido pelo `--dataset` (D11) | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t1` | `resolve backend/tests/fakes/similares_confirmacao.json: F:\Projetos\faq-chatbot\.claude\worktrees\F01-integracao\backend\tests\fakes\similares_confirmacao.json` | holds |
+| CLI-EVAL-07 | Precondição: com os vetores do dublê e o maior cosseno entre item e paráfrases, o item esperado fica em 1º nas duas primeiras perguntas e em 23º em "Esqueci minha senha, e agora?", e nenhuma pergunta sem cosseno programado passa de 0,0721 | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t3` | `alvo de similares_confirmacao.json é o texto do item do prazo: True` / `'quero criar um perfil no site': posição 1 \| maior: 1.0000 (Como eu cadastro uma conta nova?) \| 5º: 0.0663 \| 6º: 0.0606` / `'quanto tempo leva pra entregar': posição 1 \| maior: 0.6200 (Qual o prazo de entrega?) \| 5º: 0.0537 \| 6º: 0.0528` / `'Esqueci minha senha, e agora?': fora dos 5 (23º) \| maior: 0.0721 (Como altero minha senha atual?) \| 5º: 0.0547 \| 6º: 0.0544` / `'Vocês vendem carros usados?': - \| maior: 0.0715 (Posso emitir nota fiscal da compra?) \| 5º: 0.0576 \| 6º: 0.0572` | holds |
+| CLI-EVAL-07, CLI-EVAL-08 | Precondição: a camada de confirmação de hoje responde direto com 1,0, consulta o modelo uma vez com 0,62 e dá "não encontrei" com `NAO`, e não consulta quando a busca já deu "não encontrei" | `cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python ../probe_f01_v4.py t4` | `score do primário 1.0: item \| confirmações: 0` / `score do primário 0.62: não encontrei \| confirmações: 1` / `score do primário None: não encontrei \| confirmações: 0` | holds (só o `find_best_match` existe hoje; o `ranking`, novo, não chama o verificador por D30) |
+
+Script das sondas da quarta regeneração, na raiz do repositório:
+
+**probe_f01_v4.py**
+
+```python
+"""Sondas da quarta regeneração da spec da F01 (posição do item certo e Hit@k). Rodar de backend/."""
+
+import asyncio
+import os
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, ".")
+os.environ["SIMILARITY_BACKEND"] = "fuzzy"
+os.environ["SIMILARITY_THRESHOLD"] = "0.55"
+os.environ["OPENAI_API_KEY"] = "sk-test-stub"
+os.environ["OPENAI_BASE_URL"] = "http://openai-stub.invalid/v1"
+
+from rapidfuzz import fuzz  # noqa: E402
+
+from app.services.similarity_service import (  # noqa: E402
+    ConfirmingSimilarityService,
+    FuzzySimilarityService,
+    MatchResult,
+    normalize_text,
+    texto_do_item,
+)
+from scripts.seed_faq import PARAFRASES_DO_SEED, SEED  # noqa: E402
+
+ITENS = [(pergunta, resposta, cat[1]) for cat in SEED for pergunta, resposta in cat[2]]
+FUZZY = [
+    ("Como recupero minha cenha?", "Como recupero minha senha?"),
+    (
+        "Depois que finalizo a compra, o número do meu cartão fica guardado nos servidores de vocês?",
+        "Vocês armazenam os dados do meu cartão de crédito?",
+    ),
+    ("Esqueci minha senha, e agora?", "Como recupero minha senha?"),
+    ("Meu pedido não chegou na data combinada, e agora?", "O que faço se o pedido não chegou no prazo?"),
+    (
+        "Quero ter em mãos um arquivo com tudo que a loja tem registrado sobre mim, histórico, endereços e o resto,"
+        " sem precisar apagar nada. Tem como baixar?",
+        "Como faço para baixar uma cópia dos meus dados?",
+    ),
+    ("Vocês vendem carros usados?", None),
+]
+ALVO = "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao"
+EMBEDDING = [
+    ("quero criar um perfil no site", "Como eu cadastro uma conta nova?", None),
+    ("quanto tempo leva pra entregar", "Qual o prazo de entrega?", (ALVO, 0.62)),
+    ("Esqueci minha senha, e agora?", "Como recupero minha senha?", None),
+    ("Vocês vendem carros usados?", None, None),
+]
+
+
+def posicao(ordenado: list[tuple[float, int, str]], esperada: str | None) -> str:
+    if esperada is None:
+        return "-"
+    pos = next(k for k, t in enumerate(ordenado, 1) if t[2] == esperada)
+    return f"posição {pos}" if pos <= 5 else f"fora dos 5 ({pos}º)"
+
+
+def t1() -> None:
+    from app.api.chat import get_similarity_service
+    from scripts.eval_similarity import resolve_dataset_path
+
+    print("itens do seed:", len(ITENS))
+    for pergunta, esperada in FUZZY:
+        q = normalize_text(pergunta)
+        ordenado = sorted(
+            ((fuzz.token_sort_ratio(q, normalize_text(p)) / 100, i, p) for i, (p, _, _) in enumerate(ITENS, 1)),
+            key=lambda t: (-t[0], t[1]),
+        )
+        topo = " | ".join(f"{s:.4f}" for s, _, _ in ordenado[:7])
+        print(f"{pergunta[:45]!r}: {posicao(ordenado, esperada)} | 7 maiores: {topo}")
+    print("serviço com SIMILARITY_BACKEND=fuzzy:", type(get_similarity_service()).__name__)
+    print("resolve backend/tests/fakes/similares_confirmacao.json:", resolve_dataset_path("backend/tests/fakes/similares_confirmacao.json"))
+
+
+class RepoFalso:
+    def __init__(self) -> None:
+        self.itens = [
+            SimpleNamespace(id=i, pergunta=p, resposta=r, categoria_id=1, categoria=SimpleNamespace(nome=c), embedding=None)
+            for i, (p, r, c) in enumerate(ITENS, 1)
+        ]
+
+    async def list_all(self, only_active: bool = True) -> list[SimpleNamespace]:
+        return self.itens
+
+
+async def t2() -> None:
+    servico = FuzzySimilarityService()
+    repo = RepoFalso()
+    for pergunta, esperada in FUZZY:
+        match = await servico.find_best_match(pergunta, repo)  # type: ignore[arg-type]
+        obtido = match.pergunta if match else None
+        marca = "OK" if obtido == esperada else "FALHOU"
+        score = f"{match.score:.4f}" if match else "-"
+        print(f"{pergunta[:45]!r}: {marca} | obtido: {obtido} | score: {score}")
+
+
+def t3() -> None:
+    from tests.fakes.openai_embeddings_stub import vetor_com_cosseno, vetor_para
+
+    texto_prazo = texto_do_item("Qual o prazo de entrega?", next(r for p, r, _ in ITENS if p == "Qual o prazo de entrega?"))
+    print("alvo de similares_confirmacao.json é o texto do item do prazo:", texto_prazo == ALVO)
+    vetores = {
+        p: [vetor_para(texto_do_item(p, r))] + [vetor_para(normalize_text(x)) for x in PARAFRASES_DO_SEED[p]]
+        for p, r, _ in ITENS
+    }
+    for pergunta, esperada, programado in EMBEDDING:
+        q = normalize_text(pergunta)
+        qv = vetor_com_cosseno(q, *programado) if programado else vetor_para(q)
+        ordenado = sorted(
+            ((max(sum(a * b for a, b in zip(qv, v)) for v in vs), i, p) for i, (p, vs) in enumerate(vetores.items(), 1)),
+            key=lambda t: (-t[0], t[1]),
+        )
+        print(
+            f"{pergunta!r}: {posicao(ordenado, esperada)} | maior: {ordenado[0][0]:.4f} ({ordenado[0][2]})"
+            f" | 5º: {ordenado[4][0]:.4f} | 6º: {ordenado[5][0]:.4f}"
+        )
+
+
+class PrimarioFalso:
+    def __init__(self, score: float | None) -> None:
+        self.score = score
+
+    async def vector_for(self, texto: str) -> object:
+        return texto
+
+    async def find_best_match(self, pergunta: str, repo: object) -> MatchResult | None:
+        if self.score is None:
+            return None
+        return MatchResult(1, 1, "resposta", "Conta", self.score, "pergunta")
+
+
+class VerificadorNao:
+    chamadas = 0
+
+    async def verify(self, pergunta: str, item_pergunta: str, item_resposta: str) -> bool:
+        VerificadorNao.chamadas += 1
+        return False
+
+
+async def t4() -> None:
+    for score in (1.0, 0.62, None):
+        camada = ConfirmingSimilarityService(PrimarioFalso(score), VerificadorNao(), 0.70)  # type: ignore[arg-type]
+        antes = VerificadorNao.chamadas
+        match = await camada.find_best_match("pergunta", None)  # type: ignore[arg-type]
+        print(f"score do primário {score}: {'item' if match else 'não encontrei'} | confirmações: {VerificadorNao.chamadas - antes}")
+
+
+if __name__ == "__main__":
+    passo = sys.argv[1]
+    if passo == "t1":
+        t1()
+    elif passo == "t2":
+        asyncio.run(t2())
+    elif passo == "t3":
+        t3()
+    elif passo == "t4":
+        asyncio.run(t4())
+```
+
+Valores calculados que o contrato usa, derivados das sondas: no fuzzy, Hit@1 = 2 de 5 casos com item esperado ("cenha" e "cartão") e Hit@5 = 4 de 5 (mais "Esqueci" e "pedido"); no `embedding`, Hit@1 = Hit@5 = 2 de 3 ("perfil" e "prazo"). A coluna "Pergunta" mostra `pergunta[:45]`, de onde vêm os prefixos dos casos longos de CLI-EVAL-05.
+
 ### Assumptions
 
 Cada linha abaixo veio da política de aceitação automática do modo em lote (*Auto-Accept Policy*), porque o PRD não respondia à decisão. A linha da política que a produziu está entre colchetes. As linhas 19 a 23 vieram da regeneração em modo de uma funcionalidade, na qual as decisões técnicas com recomendação clara foram aplicadas sem entrevista, para o dono revisar. As linhas 24 a 36 vieram da terceira regeneração, também sem entrevista: o dono decidiu em 2026-12-05 as três questões em aberto (linha 24), e as demais decisões técnicas com recomendação clara foram aplicadas para ele revisar. As linhas 13, 14, 16, 21 e 22 foram atualizadas nesta regeneração (tabela de mudanças).
@@ -1211,14 +1440,19 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 26. **Resposta da confirmação.** Só `SIM`, depois de tirar os espaços e passar para maiúsculas, conta como confirmação (D24). O script do experimento aceitava respostas que começam com `SIM`; como as 86 respostas medidas foram exatamente `SIM` ou `NAO`, a regra estrita não muda nenhum resultado medido. [Regeneração: decisão técnica com recomendação clara]
 27. **Texto enviado à confirmação:** a pergunta do visitante como foi digitada (sem `normalize_text`), a pergunta e a resposta do item, como no experimento. [Regeneração: decisão técnica com recomendação clara]
 28. **Lote misto com dois commits** (D20): um lote com itens e paráfrases grava cada tabela no seu commit; uma interrupção entre os dois deixa parte do lote para a consulta seguinte, que gera só o que falta. [Regeneração: decisão técnica com recomendação clara]
-29. **Cossenos programados no dublê** (D26): os scores 0,62, 0,75 e 0,50 dos cenários da faixa vêm de `--similares`, não de semântica; a qualidade da confirmação só é medida com a OpenAI real (etapa 32). [Regeneração: cenário escolhido por sonda]
+29. **Cossenos programados no dublê** (D26): os scores 0,62, 0,75 e 0,50 dos cenários da faixa vêm de `--similares`, não de semântica; a qualidade da confirmação só é medida com a OpenAI real (etapa 35). [Regeneração: cenário escolhido por sonda]
 30. **Preenchimento das paráfrases pelo seed** (D19), no lugar de uma migration de dados: uma migration não tem como saber se um item da demo foi editado no painel, e o seed compara o par (pergunta, resposta) com o do seed. [Regeneração: decisão técnica com recomendação clara]
 31. **Paráfrases curtas e longas medidas por palavras** (REPO-PARAFRASES-01): o PRD fala em "2 reformulações curtas" e "3 mensagens longas"; o contrato usa o que os textos do experimento medem (até 12 palavras nas 2 primeiras, pelo menos 14 nas 3 últimas, sonda C3). [Regeneração: cenário escolhido por sonda]
 32. **Latência.** A primeira consulta com os 300 textos pendentes faz 3 chamadas de lote em sequência, mais a da pergunta e, na faixa, a da confirmação; a meta de 5 s do E2E-DEMO-01 não foi medida com 3 lotes (a versão anterior fazia 1). A confirmação tem timeout de 5 s por chamada (`VERIFICATION_TIMEOUT_SECONDS`); no experimento, mediana de 571 ms, p90 de 750 ms e máximo de 2.663 ms. A mediana de 1,5 s com embeddings prontos (F05) conta a confirmação quando ela ocorre. [Baseline probe margin under 20%, aplicado à evidência documentada]
 33. **Prompt, modelo e faixa fixados.** O texto dos prompts, o modelo e a faixa de 0,55 a 0,70 são os medidos no experimento (b); mudar qualquer um deles depois da terceira rodada exige uma rodada inédita nova (Regra 2). [Regeneração: decisão técnica com recomendação clara]
 34. **Calibração sem meta.** O conjunto de calibração não mede metas: REPO-CALIB-01 confere só o formato e a originalidade dele. [Partial PRD specifications]
 35. **Issue de acompanhamento.** A F01 já tem a issue #28; esta regeneração não cria outra. A lista de critérios da issue é a da versão anterior do PRD. Proposta, com o dono como responsável: atualizar a issue com os 15 critérios do PRD §9 revisado. [Step 6: issue existente]
-36. **Plano acima da escala da skill.** O plano tem 8 etapas e 33 passos, acima da escala de 4 a 5 etapas e 15 a 25 passos que a skill indica para uma funcionalidade complexa, porque as 4 etapas já implementadas ficam como estão (Step 1.7). O conflito entre as duas instruções foi registrado como melhoria da skill, com a decisão pendente para o dono. [Regeneração: instruções da skill em conflito]
+36. **Plano acima da escala da skill.** O plano tem 9 etapas e 36 passos, acima da escala de 4 a 5 etapas e 15 a 25 passos que a skill indica para uma funcionalidade complexa, porque as 4 etapas já implementadas ficam como estão (Step 1.7). O conflito entre as duas instruções foi registrado como melhoria da skill, com a decisão pendente para o dono. [Regeneração: instruções da skill em conflito]
+37. **O Hit@k é diagnóstico.** A posição e o Hit@k não entram nas metas (PRD §6 F01). Na terceira rodada, o Hit@k registrado não ajusta limiar, seed, prompt nem parâmetro (Regra 2). Um Hit@5 alto com acerto baixo aponta para o limiar ou a confirmação, e um Hit@5 baixo aponta para a busca; um ajuste a partir disso exige uma rodada inédita nova. [PRD §6 F01, "Script de avaliação"]
+38. **Ranking no backend configurado, sem limiar e sem confirmação.** O ranking usa o mesmo serviço que a avaliação mede (`get_similarity_service()`); com a OpenAI indisponível, é o do fuzzy de fallback, como a resposta. [Regeneração: decisão técnica com recomendação clara]
+39. **Formato da coluna e da linha do Hit@k** (D32): `posição <n>`, `fora dos 5` e `-` seguem o texto do PRD; a linha do Hit@k vem depois da latência média, para não mudar as linhas que as rodadas anteriores registraram; sem casos com item esperado, `0/0`. [Partial PRD specifications]
+40. **Custo do ranking na avaliação.** Com o `embedding`, cada caso gera o vetor da pergunta duas vezes (resposta e ranking): na terceira rodada, 30 chamadas de cerca de 10 tokens a mais, desprezível perto do teto de US$ 1. O ranking não chama a confirmação (CLI-EVAL-08). [Regeneração: decisão do dono de 2026-12-07]
+41. **Casos dos itens de posição tirados de conjuntos já medidos** (D33): as perguntas do fuzzy já foram medidas ou servem de calibração, então usá-las num teste não gasta nenhum conjunto inédito; a terceira rodada não foi lida para escolhê-las. [Regeneração: cenário escolhido por sonda]
 
 ## 4. Component Overview
 
@@ -1228,16 +1462,16 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 |-----------|--------------|---------|---------------------|
 | `backend/app/config.py` | Modified | Configuração | Campos `fallback_similarity_threshold: float = 0.72` (`FALLBACK_SIMILARITY_THRESHOLD`), `direct_answer_threshold: float = 0.70` (`DIRECT_ANSWER_THRESHOLD`) e `verification_model: str = "gpt-4.1-mini"` (`VERIFICATION_MODEL`). |
 | `backend/app/services/embedding_generator.py` | New | Gerador em lote (serviço público para F02 e F07) | `EmbeddingBatch` (`@dataclass(frozen=True)`: `modelo: str`, `textos: tuple[str, ...]`, `vetores: tuple[list[float], ...]`); `EmbeddingBatchGenerator(client, modelo)` com `BATCH_SIZE = 100`, `iter_batches(textos)` e `generate(textos)`; ordena `response.data` por `index`; propaga `openai.APIError` sem embrulhar; lista vazia não chama a API. |
-| `backend/app/services/similarity_service.py` | Modified | Busca por similaridade | `texto_do_item(pergunta, resposta) -> str` (D14); `VetorPendente`, `vetores_pendentes` e `gravar_lote` (D20); `ensure_embeddings(itens, repo, *, incluir_parafrases=False)`, que o `EmbeddingSimilarityService` chama com `True`; `FuzzySimilarityService(threshold: float \| None = None)`; `EmbeddingSimilarityService(generator: EmbeddingBatchGenerator)`; `vector_for` usa `generate([texto_normalizado])`; `MatchResult` ganha `pergunta: str`; `ConfirmingSimilarityService(primary, verifier, direct_answer_threshold)` (D23); `HybridSimilarityService` e `FallbackSimilarityService` mantêm o comportamento (a mensagem de log do fallback não muda). |
+| `backend/app/services/similarity_service.py` | Modified | Busca por similaridade | `texto_do_item(pergunta, resposta) -> str` (D14); `VetorPendente`, `vetores_pendentes` e `gravar_lote` (D20); `ensure_embeddings(itens, repo, *, incluir_parafrases=False)`, que o `EmbeddingSimilarityService` chama com `True`; `FuzzySimilarityService(threshold: float \| None = None)`; `EmbeddingSimilarityService(generator: EmbeddingBatchGenerator)`; `vector_for` usa `generate([texto_normalizado])`; `MatchResult` ganha `pergunta: str`; `ConfirmingSimilarityService(primary, verifier, direct_answer_threshold)` (D23); `HybridSimilarityService` e `FallbackSimilarityService` mantêm o comportamento (a mensagem de log do fallback não muda).; `Candidato` e `ranking(pergunta, repo, k)` em todos os serviços, com o aviso `Falha na API OpenAI em ranking, usando fallback fuzzy` no fallback (D30) |
 | `backend/app/services/answer_verifier.py` | New | Confirmação na faixa intermediária | `AnswerVerifier(client, modelo)` com `verify(pergunta, item_pergunta, item_resposta) -> bool`; constantes `VERIFICATION_TIMEOUT_SECONDS = 5.0`, `VERIFICATION_MAX_TOKENS = 3`, `PROMPT_SISTEMA` e `PROMPT_USUARIO` (D24, seção 5.8). |
 | `backend/app/models/faq_parafrase.py` | New | Modelo | `FaqParafrase` (`id`, `faq_item_id` com FK `ondelete="CASCADE"`, `texto`, `embedding: Vector(1536) \| None`), sem `relationship` (D17). |
 | `backend/app/models/__init__.py` | Modified | Pacote de modelos | Exporta `FaqParafrase`, para o Alembic e os repositórios. |
-| `backend/app/repositories/faq_repository.py` | Modified | Persistência | `save_embedding_batch(pares)`; `list_parafrases_without_embedding(faq_item_ids)`, `count_parafrases_with_embedding(faq_item_ids)` e `save_parafrase_embedding_batch(pares)` (D21); `find_nearest_by_embedding` com o `UNION ALL` de D22; `update` zera `embedding` (D15) e apaga as paráfrases do item (D21) quando a pergunta ou a resposta muda. |
+| `backend/app/repositories/faq_repository.py` | Modified | Persistência | `save_embedding_batch(pares)`; `list_parafrases_without_embedding(faq_item_ids)`, `count_parafrases_with_embedding(faq_item_ids)` e `save_parafrase_embedding_batch(pares)` (D21); `find_nearest_by_embedding` com o `UNION ALL` de D22; `update` zera `embedding` (D15) e apaga as paráfrases do item (D21) quando a pergunta ou a resposta muda.; `rank_by_embedding(query_vector, candidate_ids, limit)` (D31) |
 | `backend/app/api/_deps.py` | Modified | Dependências compartilhadas | `get_openai_client()` (`lru_cache`; `AsyncOpenAI(api_key=..., timeout=10.0, max_retries=0)`), `get_embedding_generator()` (`lru_cache`; modelo de `OPENAI_MODEL`) e `get_answer_verifier()` (`lru_cache`; modelo de `VERIFICATION_MODEL`, com o mesmo cliente). |
 | `backend/app/api/chat.py` | Modified | Montagem dos backends | `get_similarity_service()`: `fuzzy` → `FuzzySimilarityService(threshold=similarity_threshold)`; `embedding`/`hybrid` com chave vazia → `FuzzySimilarityService(threshold=fallback_similarity_threshold)`; com chave → `FallbackSimilarityService(ConfirmingSimilarityService(primário, get_answer_verifier(), direct_answer_threshold), FuzzySimilarityService(threshold=fallback_similarity_threshold))`. |
 | `backend/app/main.py` | Modified | Inicialização | `lifespan` que registra `OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy` (nível WARNING) quando o backend é `embedding` ou `hybrid` e a chave está vazia. |
 | `backend/scripts/gerar_embeddings.py` | New | Comando de pré-geração | Fluxo e mensagens da seção 5.2; usa `get_embedding_generator()`, `FaqRepository` e `vetores_pendentes`/`gravar_lote` (D20), sempre com as paráfrases dos itens ativos. |
-| `backend/scripts/eval_similarity.py` | Modified | Avaliação | `argparse` com `--dataset`; resolução do caminho (D11); cabeçalho `Dataset:`; coluna "Item errado" (D12). Usa a mesma montagem de `get_similarity_service()`, com a confirmação. |
+| `backend/scripts/eval_similarity.py` | Modified | Avaliação | `argparse` com `--dataset`; resolução do caminho (D11); cabeçalho `Dataset:`; coluna "Item errado" (D12). Usa a mesma montagem de `get_similarity_service()`, com a confirmação.; `TAMANHO_DO_RANKING = 5`, coluna "Posição" e linha do Hit@k (D32) |
 | `backend/scripts/seed_faq.py` | Modified | Seed | `PARAFRASES_DO_SEED` (D18) e o fluxo de D19 (seção 5.9). |
 | `backend/scripts/similarity_holdout_dataset.json` | New | Conjunto inédito da primeira rodada | 30 casos no formato da seção 6.2; medido e gasto. |
 | `backend/scripts/similarity_holdout_v2_dataset.json` | New | Conjunto inédito da segunda rodada | 30 casos no formato da seção 6.2; medido e gasto. |
@@ -1247,6 +1481,8 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 | `backend/tests/fakes/__init__.py` | New | Pacote | Vazio. |
 | `backend/tests/fakes/openai_embeddings_stub.py` | New | Dublê da API da OpenAI | Servidor da seção 5.5, com `main()` para `python -m tests.fakes.openai_embeddings_stub` e `start_stub(...)` para subir numa thread com porta efêmera nos testes; `requests()` (embeddings) e `confirmations()` (confirmação). |
 | `backend/tests/fakes/similares_confirmacao.json` | New | Cossenos programados | Os três textos de D26. |
+| `backend/tests/fakes/eval_posicoes_fuzzy.json` | New | Casos dos itens de posição (fuzzy) | Os 6 casos da seção 6.2 (D33). |
+| `backend/tests/fakes/eval_posicoes_embedding.json` | New | Casos dos itens de posição (`embedding`) | Os 4 casos da seção 6.2 (D33). |
 | `backend/tests/fakes/prepare_state.py` | New | Preparador dos estados do contrato | `python -m tests.fakes.prepare_state <estado>`; `vetor_do_item` usa `texto_do_item`; os estados `seed-50-*` e `base-150-sem-vetor` têm as 250 paráfrases; estados `base-0001-com-vetor`, `base-vazia` e `base-sem-parafrases` (D29). |
 | `backend/alembic/versions/0002_vetor_pergunta_e_resposta.py` | New | Migration de dados | `UPDATE faq_item SET embedding = NULL` no `upgrade` e no `downgrade` (D16). |
 | `backend/alembic/versions/0003_parafrases_do_item.py` | New | Migration de esquema | Cria `faq_parafrase` e `ix_faq_parafrase_faq_item_id`; o `downgrade` remove os dois (D17). |
@@ -1255,9 +1491,9 @@ Cada linha abaixo veio da política de aceitação automática do modo em lote (
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
-| `README.md` | Modified | Documentação | Linhas de `FALLBACK_SIMILARITY_THRESHOLD` (padrão `0.72`, só para o fuzzy de fallback de `embedding`/`hybrid`), `DIRECT_ANSWER_THRESHOLD` (padrão `0.70`, score a partir do qual o chat responde sem confirmação) e `VERIFICATION_MODEL` (padrão `gpt-4.1-mini`, modelo da confirmação) na tabela de variáveis; na seção de deploy, a ordem migrations, seed (que completa as paráfrases) e `python -m scripts.gerar_embeddings`, com o aviso de que a migration `0002` zera os vetores e de que a chave precisa de acesso aos dois modelos. |
+| `README.md` | Modified | Documentação | Linhas de `FALLBACK_SIMILARITY_THRESHOLD` (padrão `0.72`, só para o fuzzy de fallback de `embedding`/`hybrid`), `DIRECT_ANSWER_THRESHOLD` (padrão `0.70`, score a partir do qual o chat responde sem confirmação) e `VERIFICATION_MODEL` (padrão `gpt-4.1-mini`, modelo da confirmação) na tabela de variáveis; na seção de deploy, a ordem migrations, seed (que completa as paráfrases) e `python -m scripts.gerar_embeddings`, com o aviso de que a migration `0002` zera os vetores e de que a chave precisa de acesso aos dois modelos.; no trecho que mostra como rodar a avaliação, uma frase sobre a coluna "Posição" e a linha do Hit@k (D32) |
 | `.env.example` | Modified | Configuração de exemplo | `FALLBACK_SIMILARITY_THRESHOLD=0.72`, `DIRECT_ANSWER_THRESHOLD=0.70` e `VERIFICATION_MODEL=gpt-4.1-mini`. |
-| `docs/ARQUITETURA.md` | Modified | Convenções | Gerador em lote e `save_embedding_batch`; texto do vetor do item; paráfrases (tabela, busca pelo maior cosseno, invalidação e exclusão); camada de confirmação e o componente único que chama o modelo de linguagem. |
+| `docs/ARQUITETURA.md` | Modified | Convenções | Gerador em lote e `save_embedding_batch`; texto do vetor do item; paráfrases (tabela, busca pelo maior cosseno, invalidação e exclusão); camada de confirmação e o componente único que chama o modelo de linguagem.; o método `ranking`, usado só pelo `eval_similarity`, ao lado da busca do chat (D30) |
 | `docs/similarity_eval_output.txt` | Modified | Saída bruta das avaliações | Anexa a rodada do gabarito e a do conjunto inédito da terceira rodada, com o cabeçalho `Dataset:` (a primeira e a segunda rodadas já estão registradas). |
 | `docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` | New | Registro da revisão dos rótulos | Tabela `caso \| tipo \| veredito` dos 30 casos da terceira rodada, sem o texto das perguntas (D28). |
 
@@ -1357,7 +1593,17 @@ Fluxo: (1) chave vazia → mensagem de erro e código 1, sem abrir o banco; (2) 
 |---|---|---|
 | `--dataset` | Não | Caminho do JSON de casos (formato da seção 6.2). Sem ele, `scripts/similarity_eval_dataset.json`. Resolução conforme D11. |
 
-Saída (stdout), na ordem: `Dataset: <nome do arquivo> (<n> casos)`; a tabela por caso atual (`Tipo`, `Acerto`, `Score`, `Latência`, `Pergunta`); o resumo por categoria com a coluna nova; a linha `TOTAL`; a latência média. Exemplo do resumo:
+Saída (stdout), na ordem: `Dataset: <nome do arquivo> (<n> casos)`; a tabela por caso (`Tipo`, `Acerto`, `Score`, `Posição`, `Latência`, `Pergunta`), com a pergunta cortada em 45 caracteres; o resumo por categoria com a coluna "Item errado"; a linha `TOTAL`; a latência média; a linha do Hit@k (D32). Exemplo de duas linhas da tabela por caso e da linha do Hit@k:
+
+```
+Tipo         Acerto  Score   Posição     Latência   Pergunta
+parafrase    FALHOU  0.61    posição 2      1.20ms  Esqueci minha senha, e agora?
+sem_match    OK      -       -              0.90ms  Vocês vendem carros usados?
+...
+Hit@1: 2/5 · Hit@5: 4/5
+```
+
+Exemplo do resumo: Exemplo do resumo:
 
 ```
 Categoria       Acurácia     Casos   Item errado
@@ -1559,6 +1805,15 @@ ORDER BY d.distancia
 LIMIT 1;
 ```
 
+**Ranking (referência do SQL emitido, D31):** a mesma subconsulta `d`, agrupada por item.
+```sql
+SELECT d.faq_item_id, MIN(d.distancia) AS distancia
+FROM ( /* subconsulta d da busca acima */ ) AS d
+GROUP BY d.faq_item_id
+ORDER BY distancia, d.faq_item_id
+LIMIT $3;
+```
+
 **Migration `0002` (referência do SQL emitido):**
 ```sql
 UPDATE faq_item SET embedding = NULL;  -- no upgrade e no downgrade
@@ -1613,6 +1868,26 @@ Mesmo formato do gabarito atual (`backend/scripts/similarity_eval_dataset.json`)
 
 **`docs/F01-busca-semantica-na-demo/revisao-rotulos-v3.md` (registro da revisão):** uma tabela com as colunas `caso`, `tipo` e `veredito`, uma linha por caso da terceira rodada, de 1 a 30 na ordem do arquivo; `tipo` igual ao do caso; `veredito` `responde` em toda `parafrase` e `nenhum item responde` em toda `sem_match`. O arquivo não traz o texto de nenhuma pergunta.
 
+**`backend/tests/fakes/eval_posicoes_fuzzy.json` (casos dos itens de posição com o fuzzy, D33):** 6 objetos, nesta ordem:
+
+| `pergunta` | `faq_pergunta_esperada` | `tipo` |
+|---|---|---|
+| Como recupero minha cenha? | Como recupero minha senha? | `typo` |
+| Depois que finalizo a compra, o número do meu cartão fica guardado nos servidores de vocês? | Vocês armazenam os dados do meu cartão de crédito? | `parafrase` |
+| Esqueci minha senha, e agora? | Como recupero minha senha? | `parafrase` |
+| Meu pedido não chegou na data combinada, e agora? | O que faço se o pedido não chegou no prazo? | `parafrase` |
+| Quero ter em mãos um arquivo com tudo que a loja tem registrado sobre mim, histórico, endereços e o resto, sem precisar apagar nada. Tem como baixar? | Como faço para baixar uma cópia dos meus dados? | `parafrase` |
+| Vocês vendem carros usados? | `null` | `sem_match` |
+
+**`backend/tests/fakes/eval_posicoes_embedding.json` (casos dos itens de posição com o `embedding`, D33):** 4 objetos, nesta ordem:
+
+| `pergunta` | `faq_pergunta_esperada` | `tipo` |
+|---|---|---|
+| quero criar um perfil no site | Como eu cadastro uma conta nova? | `parafrase` |
+| Quanto tempo leva pra entregar? | Qual o prazo de entrega? | `parafrase` |
+| Esqueci minha senha, e agora? | Como recupero minha senha? | `parafrase` |
+| Vocês vendem carros usados? | `null` | `sem_match` |
+
 ## 7. Testing Strategy
 
 Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/`MagicMock`, sem Postgres real). Os testes do gerador, do verificador e do comando sobem o dublê da seção 5.5 numa thread, com porta efêmera.
@@ -1622,15 +1897,15 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 | Test File | Test Type | Target | Coverage Goal |
 |-----------|-----------|--------|---------------|
 | `backend/tests/test_embedding_generator.py` | Unit + integração com o dublê | `EmbeddingBatchGenerator` | 95% |
-| `backend/tests/test_similarity_service.py` | Unit (modificado) | geração pendente em lote com paráfrases, pergunta pelo gerador, limiar do fuzzy, camada de confirmação | 90% |
+| `backend/tests/test_similarity_service.py` | Unit (modificado) | geração pendente em lote com paráfrases, pergunta pelo gerador, limiar do fuzzy, camada de confirmação, `ranking` (D30) | 90% |
 | `backend/tests/test_answer_verifier.py` | Unit + integração com o dublê | `AnswerVerifier` | 100% dos ramos |
-| `backend/tests/test_faq_repository.py` | Unit (modificado) | gravação por lote, paráfrases, edição | 90% |
+| `backend/tests/test_faq_repository.py` | Unit (modificado) | gravação por lote, paráfrases, edição, `rank_by_embedding` | 90% |
 | `backend/tests/test_chat_factory.py` | Unit | `get_similarity_service` | 100% dos ramos |
 | `backend/tests/test_config.py` | Unit (modificado) | campos novos | campos novos |
 | `backend/tests/test_main.py` | Unit (modificado) | aviso de inicialização | ramo novo |
 | `backend/tests/test_gerar_embeddings.py` | Unit + dublê | comando de pré-geração com paráfrases | 90% |
 | `backend/tests/test_seed_faq.py` | Unit | `PARAFRASES_DO_SEED` e o fluxo de D19 | 100% dos ramos |
-| `backend/tests/test_eval_similarity.py` | Unit | `--dataset`, resolução do caminho, coluna "Item errado" | 90% |
+| `backend/tests/test_eval_similarity.py` | Unit | `--dataset`, resolução do caminho, coluna "Item errado", coluna "Posição" e Hit@k | 90% |
 | `backend/tests/test_similarity_datasets.py` | Unit | regras dos arquivos de casos, da calibração e do registro da revisão | 100% das regras |
 | `backend/tests/test_openai_embeddings_stub.py` | Integração | o próprio dublê | opções de falha, `--similares`, confirmação e log |
 | `backend/tests/test_prepare_state.py` | Unit (modificado) | vetores do item e das paráfrases, estados novos | ramos novos |
@@ -1750,6 +2025,27 @@ Os testes seguem a convenção do projeto (pytest + pytest-asyncio, `AsyncMock`/
 **`test_migration_0003.py`:** `test_upgrade_cria_tabela_e_indice` (com o `op` substituído: `create_table("faq_parafrase", ...)` com a FK `ondelete="CASCADE"` e `create_index("ix_faq_parafrase_faq_item_id", ...)`), `test_downgrade_remove_indice_e_tabela` e `test_revisao_segue_0002`.
 
 **`test_openai_embeddings_stub.py`:** `test_responde_vetor_deterministico_1536`, `test_log_registra_input_como_lista`, `test_fail_from_call_com_status_e_codigo`, `test_fail_disconnect_fecha_conexao`, `test_similares_da_o_cosseno_exato` (cosseno com o alvo igual ao programado, até 1e-9), `test_confirmacao_responde_conteudo_configurado`, `test_confirmacao_falha_com_status_e_codigo`, `test_confirmacao_com_espera`, `test_log_separa_endpoints` (`requests()` só embeddings; `confirmations()` só confirmações; `n` por endpoint), `test_fail_from_call_nao_afeta_confirmacao`.
+
+**Casos novos da quarta regeneração (D30 a D32):**
+
+| Test File | Test Function | Description | Assertions |
+|---|---|---|---|
+| `test_similarity_service.py` | `TestRanking::test_fuzzy_ordena_por_score_e_desempata_por_id` | 4 itens ativos, dois com o mesmo score | ordem decrescente de score; no empate, o menor `faq_item_id` primeiro; sem limiar |
+| `test_similarity_service.py` | `TestRanking::test_k_maior_que_os_itens_devolve_todos` | 3 itens ativos, `k=5` | 3 candidatos |
+| `test_similarity_service.py` | `TestRanking::test_vazio_sem_pergunta_ou_sem_itens` | parametrizado com fuzzy, `embedding` e `hybrid`; pergunta só com pontuação, e base sem itens ativos | `[]`; nenhuma chamada ao gerador |
+| `test_similarity_service.py` | `TestRanking::test_embedding_gera_pendentes_e_usa_rank_by_embedding` | repositório falso com pendentes e paráfrases | `ensure_embeddings` com `incluir_parafrases=True`; `rank_by_embedding` chamado com os ids ativos e `k`; score = 1 − distância, na ordem do repositório |
+| `test_similarity_service.py` | `TestRanking::test_hybrid_usa_alpha_sem_parafrases` | 3 itens com vetor | score igual a `ALPHA·cosseno + (1−ALPHA)·fuzzy`, calculado no teste a partir dos dados brutos |
+| `test_similarity_service.py` | `TestRanking::test_confirmacao_repassa_sem_chamar_o_verificador` | primário falso com scores 0,62, 0,75 e 0,50 | mesma lista do primário; verificador falso com 0 chamadas |
+| `test_similarity_service.py` | `TestRanking::test_falhas_da_api_dao_ranking_do_fuzzy` | parametrizado com os mesmos tipos de falha de `test_falhas_da_api_dao_fal…` (`APIError` e subclasses, `RespostaForaDoFormato`) | ranking do fuzzy de fallback; o log tem `Falha na API OpenAI em ranking, usando fallback fuzzy` com o tipo e o status, sem a mensagem da API |
+| `test_similarity_service.py` | `TestRanking::test_aviso_do_ranking_sobrevive_a_falha_do_destino_do_log` | handler do logger com stream que falha | o ranking do fuzzy é devolvido; o stderr não contém a mensagem da API |
+| `test_similarity_service.py` | `TestRanking::test_ranking_nao_muda_a_resposta_com_semente_fixa` | 200 perguntas geradas com semente fixa sobre um repositório falso de 50 itens, com fuzzy e com `embedding` (vetores do dublê) | quando o 1º do ranking tem score de pelo menos o limiar, o `find_best_match` devolve esse item; abaixo dele, `None` |
+| `test_faq_repository.py` | `test_rank_by_embedding_agrupa_por_item_e_limita` | `limit=5` | o SQL compilado tem `UNION ALL`, `GROUP BY`, `min(` e `LIMIT` com parâmetro; devolve pares (`faq_item_id`, distância) |
+| `test_eval_similarity.py` | `test_posicao_por_caso` | serviço falso com ranking programado: esperado em 1º, 2º, 5º, 6º e um `sem_match` | coluna "Posição" com `posição 1`, `posição 2`, `posição 5`, `fora dos 5` e `-` |
+| `test_eval_similarity.py` | `test_hit_conta_so_casos_com_item_esperado` | os mesmos 5 casos | linha `Hit@1: 1/4 · Hit@5: 3/4` |
+| `test_eval_similarity.py` | `test_hit_sem_casos_com_item_esperado` | só casos `sem_match` | linha `Hit@1: 0/0 · Hit@5: 0/0` |
+| `test_eval_similarity.py` | `test_ranking_pedido_depois_da_resposta_com_k_5` | serviço falso que registra as chamadas | `find_best_match` antes de `ranking`; `k` = 5; a latência só mede o `find_best_match` |
+
+Zona vermelha (busca e fallback): o `ranking` fica em `similarity_service.py`. Os testes acima cobrem a classe que a Regra 1 alcança nele: todos os backends, todos os tipos de falha da API, a falha do destino do log e a propriedade de que o ranking não muda a resposta, com semente fixa. Cada um reprova uma versão sem a guarda correspondente (sem o `try` do fallback, sem `_registrar_aviso`, com o verificador chamado no ranking).
 
 **Zona vermelha (busca e fallback, Regras 1 e 2):** `ConfirmingSimilarityService` (em `similarity_service.py`), `AnswerVerifier`, a busca com paráfrases e a geração pendente mudam o que o avaliador recebe. Os testes cobrem a classe: todos os scores em [0, 1] com semente fixa e as bordas (`TestConfirming::test_classe_de_scores_com_semente_fixa`); todas as respostas do modelo com semente fixa (`test_respostas_hostis_com_semente_fixa`); todos os tipos de falha da API (`test_falhas_da_api_dao_false_e_logam_tipo_e_status`); a falha do destino do log (`test_falha_do_destino_do_log`); e o caminho do fallback sem confirmação. Sem a camada, `test_classe_de_scores_com_semente_fixa` e `test_sim_devolve_item_nao_devolve_none` reprovam (a faixa responde sem verificador); sem o `try` do verificador, `test_falhas_da_api_dao_false_e_logam_tipo_e_status` reprova com a exceção propagada.
 
