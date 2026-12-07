@@ -108,6 +108,7 @@ Em alto nível:
 - Como dono do projeto, quero que, se a OpenAI falhar, o chat continue respondendo pela busca léxica sem dar respostas erradas, para que a demo não quebre nem engane.
 - Como dono do projeto, quero gerar os embeddings da base com um comando antes de abrir a demo, para que nenhum visitante pague o custo da primeira consulta.
 - Como avaliador técnico, quero ver o resultado do embedding num conjunto de perguntas que não foi usado na calibração, para confiar que o desempenho generaliza.
+- Como dono do projeto, quero ver no relatório da avaliação em que posição do ranking o item certo ficou (Hit@1 e Hit@5), para separar "a busca não achou o item" de "achou, mas o limiar ou a confirmação cortou" antes de mexer em qualquer parâmetro.
 
 ### F02. Cache de embedding por hash
 - Como sistema, quero reaproveitar o embedding de um texto já calculado, para não chamar a OpenAI de novo quando outro visitante fizer a mesma pergunta.
@@ -192,7 +193,11 @@ Em alto nível:
   - Conteúdo de cada rodada: 20 paráfrases (pelo menos 3 por categoria, nas 6 categorias) e 10 perguntas fora da base, sem repetir nenhum dos 21 casos do gabarito, os 9 do teste de 04/12, os casos de uma rodada anterior, os do conjunto de calibração nem as paráfrases dos itens.
   - Cada arquivo é versionado em commit anterior à primeira medição dele. Seus resultados nunca são usados para ajustar limiar, seed ou parâmetro.
   - Se a meta não for atingida, as falhas são diagnosticadas caso a caso e documentadas. Um eventual ajuste exige uma nova rodada inédita.
-- **Script de avaliação:** `scripts.eval_similarity` aceita `--dataset <caminho>`. Sem o parâmetro, usa o gabarito atual.
+- **Script de avaliação:**
+  - `scripts.eval_similarity` aceita `--dataset <caminho>`. Sem o parâmetro, usa o gabarito atual.
+  - Para cada caso com item esperado, o script mostra a posição desse item entre os 5 itens ativos de maior score, sem aplicar o limiar nem a confirmação (`posição 1` a `posição 5`, ou `fora dos 5`), ao lado do resultado que o chat daria. Nos casos `sem_match`, a posição não se aplica.
+  - O resumo final traz o Hit@1 e o Hit@5 dos casos com item esperado (por exemplo, `Hit@1: 15/20 · Hit@5: 19/20`). Hit@1 é o item certo em 1º lugar no ranking; Hit@5 é o item certo entre os 5 primeiros.
+  - Uso: diagnóstico das falhas. Item certo dentro dos 5 primeiros indica que o limiar ou a confirmação cortou, ou que outro item ficou na frente; item certo fora dos 5 indica que a busca não o achou. O Hit@k não substitui as metas de qualidade abaixo, porque o chat responde um item só, e, no conjunto inédito, não ajusta limiar, seed nem parâmetro.
 - **Metas de qualidade:**
   - Conjunto inédito da terceira rodada: pelo menos 16 de 20 paráfrases corretas, no máximo 1 de 20 paráfrases com item errado e 0 de 10 perguntas fora da base com resposta.
   - Gabarito atual: 21 de 21.
@@ -571,6 +576,7 @@ graph TD
 - [ ] Com `--dataset backend/scripts/similarity_holdout_v3_dataset.json`, acerta pelo menos 16 de 20 paráfrases, devolve item errado em no máximo 1 de 20 paráfrases e não responde nenhuma das 10 perguntas fora da base.
 - [ ] O histórico do git mostra o arquivo da terceira rodada do conjunto inédito num commit anterior ao primeiro registro de resultado dele em `docs/similarity_eval_output.txt`.
 - [ ] O conjunto inédito da terceira rodada tem 20 paráfrases (pelo menos 3 por categoria) e 10 perguntas fora da base, nenhuma igual, depois de `normalize_text`, aos 21 casos do gabarito, aos 9 de 04/12, aos 60 das duas primeiras rodadas, aos 64 do conjunto de calibração nem às 250 paráfrases dos itens.
+- [ ] Em qualquer conjunto, `scripts.eval_similarity` mostra, para cada caso com item esperado, a posição dele entre os 5 de maior score (`posição 1` a `posição 5`, ou `fora dos 5`), e, no resumo, o Hit@1 e o Hit@5 desses casos. Num caso em que o item certo fica em 2º, o resumo conta o caso no Hit@5 e não no Hit@1. Nos casos `sem_match`, nenhuma posição é mostrada nem contada.
 - [ ] Cada um dos 50 itens do seed tem 5 paráfrases, e o score de um item é o maior cosseno entre a pergunta e os vetores do item e das paráfrases dele: uma pergunta idêntica a uma paráfrase devolve o item dela com score 1,0.
 - [ ] O embedding de cada item vem do texto normalizado da pergunta seguida da resposta. Mudar a pergunta ou a resposta de um item invalida o vetor dele e apaga as paráfrases dele; mudar só a categoria ou o estado ativo mantém os dois.
 - [ ] Com score de 0,55 a 0,70, o chat responde com o item só quando a confirmação devolve `SIM`; com `NAO` ou outra resposta, responde "não encontrei". Com score de 0,70 ou mais, ou abaixo de 0,55, a confirmação não é chamada.
