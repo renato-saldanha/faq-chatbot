@@ -29,6 +29,19 @@ class MatchResult:
     pergunta: str
 
 
+@dataclass(frozen=True)
+class Candidato:
+    """Um item do ranking da avaliação: o id e o score que o backend deu a ele, sem limiar nem confirmação."""
+
+    faq_item_id: int
+    score: float
+
+
+def _melhores(candidatos: Sequence[Candidato], k: int) -> list[Candidato]:
+    """Os `k` de maior score; o empate fica com o menor `faq_item_id` (ordem estável entre as rodadas)."""
+    return sorted(candidatos, key=lambda candidato: (-candidato.score, candidato.faq_item_id))[:k]
+
+
 def normalize_text(texto: str) -> str:
     texto = texto.lower().strip()
     texto = unicodedata.normalize("NFKD", texto)
@@ -91,6 +104,15 @@ class SimilarityService(ABC):
     @abstractmethod
     async def vector_for(self, texto: str) -> object: ...
 
+    @abstractmethod
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        """Até `k` itens ativos do maior score para o menor, sem limiar nem confirmação (spec da F01, D30).
+
+        Só o `eval_similarity` usa, para mostrar a posição do item certo; o chat responde pelo `find_best_match`.
+        Pergunta vazia depois de `normalize_text`, ou nenhum item ativo, dá `[]`.
+        """
+        ...
+
 
 class FuzzySimilarityService(SimilarityService):
     """Protótipo A do PRD §5 — comparação léxica via rapidfuzz, sem custo de API externa."""
@@ -129,6 +151,20 @@ class FuzzySimilarityService(SimilarityService):
             categoria=best_item.categoria.nome,
             score=best_score,
             pergunta=best_item.pergunta,
+        )
+
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        pergunta_normalizada = normalize_text(pergunta)
+        if not pergunta_normalizada:
+            return []
+
+        itens = await faq_repository.list_all(only_active=True)
+        return _melhores(
+            [
+                Candidato(item.id, fuzz.token_sort_ratio(pergunta_normalizada, normalize_text(item.pergunta)) / 100.0)
+                for item in itens
+            ],
+            k,
         )
 
 
@@ -209,6 +245,20 @@ class EmbeddingSimilarityService(SimilarityService):
             pergunta=best_item.pergunta,
         )
 
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        if not normalize_text(pergunta):
+            return []
+
+        itens = await faq_repository.list_all(only_active=True)
+        if not itens:
+            return []
+
+        await self.ensure_embeddings(itens, faq_repository, incluir_parafrases=True)
+        query_vector = await self.vector_for(pergunta)
+        # Score = 1 - distância de cosseno, como no find_best_match; o repositório já devolve só os `k` primeiros.
+        pares = await faq_repository.rank_by_embedding(query_vector, [item.id for item in itens], k)
+        return [Candidato(faq_item_id, 1.0 - distancia) for faq_item_id, distancia in pares]
+
 
 class HybridSimilarityService(SimilarityService):
     """Protótipo C do PRD §5 — combina os scores de fuzzy e embedding.
@@ -267,6 +317,27 @@ class HybridSimilarityService(SimilarityService):
             pergunta=best_item.pergunta,
         )
 
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        pergunta_normalizada = normalize_text(pergunta)
+        if not pergunta_normalizada:
+            return []
+
+        itens = await faq_repository.list_all(only_active=True)
+        if not itens:
+            return []
+
+        await self._embedding.ensure_embeddings(itens, faq_repository)
+        query_vector = await self.vector_for(pergunta)
+
+        candidatos = []
+        for item in itens:
+            score_fuzzy = fuzz.token_sort_ratio(pergunta_normalizada, normalize_text(item.pergunta)) / 100.0
+            score_embedding = (
+                self._cosine_similarity(query_vector, item.embedding) if item.embedding is not None else 0.0
+            )
+            candidatos.append(Candidato(item.id, self.ALPHA * score_embedding + (1 - self.ALPHA) * score_fuzzy))
+        return _melhores(candidatos, k)
+
     @staticmethod
     def _cosine_similarity(a: list[float], b: list[float]) -> float:
         dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -308,6 +379,10 @@ class ConfirmingSimilarityService(SimilarityService):
             return match
         return None
 
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        # O ranking mostra onde o item certo ficou na busca, sem a confirmação: nunca consulta o modelo.
+        return await self._primary.ranking(pergunta, faq_repository, k)
+
 
 class FallbackSimilarityService(SimilarityService):
     """Envolve um backend que depende da API OpenAI (embedding/hybrid) e degrada para fuzzy se ela falhar.
@@ -339,6 +414,15 @@ class FallbackSimilarityService(SimilarityService):
         # O aviso sai fora do `except` (ver `_registrar_aviso`).
         _registrar_aviso(logger, "Falha na API OpenAI em find_best_match, usando fallback fuzzy: %s", motivo)
         return await self._fuzzy.find_best_match(pergunta, faq_repository)
+
+    async def ranking(self, pergunta: str, faq_repository: FaqRepository, k: int) -> list[Candidato]:
+        try:
+            return await self._primary.ranking(pergunta, faq_repository, k)
+        except (APIError, RespostaForaDoFormato) as exc:
+            motivo = _motivo_da_falha(exc)
+        # O aviso sai fora do `except` (ver `_registrar_aviso`).
+        _registrar_aviso(logger, "Falha na API OpenAI em ranking, usando fallback fuzzy: %s", motivo)
+        return await self._fuzzy.ranking(pergunta, faq_repository, k)
 
 
 def _motivo_da_falha(exc: Exception) -> str:

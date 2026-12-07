@@ -313,3 +313,28 @@ async def test_busca_considera_parafrases():
     )
     assert sql.endswith("LIMIT 1")
     assert "ORDER BY" in parte_da_parafrase
+
+
+@pytest.mark.asyncio
+async def test_rank_by_embedding_agrupa_por_item_e_limita():
+    # O ranking da avaliação usa a mesma subconsulta da busca (o maior cosseno entre o item e as paráfrases dele),
+    # agrupada por item, e o limite chega como parâmetro, nunca interpolado no SQL (spec da F01, D31).
+    session = AsyncMock()
+    result = MagicMock()
+    result.all.return_value = [(3, 0.1), (1, 0.25)]
+    session.execute.return_value = result
+    repo = FaqRepository(session)
+
+    ranking = await repo.rank_by_embedding([0.5] * 1536, [1, 2, 3], 5)
+
+    consulta = session.execute.await_args.args[0]
+    sql = " ".join(str(consulta.compile(compile_kwargs={"literal_binds": True})).split())
+    parametrizado = " ".join(str(consulta.compile()).split())
+    assert ranking == [(3, 0.1), (1, 0.25)]
+    assert "UNION ALL" in sql
+    assert "GROUP BY" in sql
+    assert "min(" in sql
+    assert "FROM faq_item WHERE faq_item.id IN (1, 2, 3) AND faq_item.embedding IS NOT NULL" in sql
+    assert "faq_parafrase.faq_item_id IN (1, 2, 3) AND faq_parafrase.embedding IS NOT NULL" in sql
+    assert sql.endswith("LIMIT 5")
+    assert "LIMIT :param_1" in parametrizado or "LIMIT %(param_1)s" in parametrizado

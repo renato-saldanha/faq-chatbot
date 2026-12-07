@@ -1,0 +1,8 @@
+[
+  { "pergunta": "Como recupero minha cenha?", "faq_pergunta_esperada": "Como recupero minha senha?", "tipo": "typo" },
+  { "pergunta": "Depois que finalizo a compra, o número do meu cartão fica guardado nos servidores de vocês?", "faq_pergunta_esperada": "Vocês armazenam os dados do meu cartão de crédito?", "tipo": "parafrase" },
+  { "pergunta": "Esqueci minha senha, e agora?", "faq_pergunta_esperada": "Como recupero minha senha?", "tipo": "parafrase" },
+  { "pergunta": "Meu pedido não chegou na data combinada, e agora?", "faq_pergunta_esperada": "O que faço se o pedido não chegou no prazo?", "tipo": "parafrase" },
+  { "pergunta": "Quero ter em mãos um arquivo com tudo que a loja tem registrado sobre mim, histórico, endereços e o resto, sem precisar apagar nada. Tem como baixar?", "faq_pergunta_esperada": "Como faço para baixar uma cópia dos meus dados?", "tipo": "parafrase" },
+  { "pergunta": "Vocês vendem carros usados?", "faq_pergunta_esperada": null, "tipo": "sem_match" }
+]

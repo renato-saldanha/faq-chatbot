@@ -1,7 +1,9 @@
 import io
 import logging
 import random
+import zlib
 from collections.abc import AsyncIterator, Sequence
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,6 +11,7 @@ import httpx
 import numpy as np
 import pytest
 from openai import APIError, AuthenticationError, RateLimitError
+from rapidfuzz import fuzz
 from sqlalchemy import inspect
 from sqlalchemy.orm import make_transient_to_detached
 
@@ -28,6 +31,7 @@ from app.services.similarity_service import (
     HybridSimilarityService,
     MatchResult,
     normalize_text,
+    texto_do_item,
 )
 
 
@@ -994,3 +998,300 @@ class TestMatchResultTrazAPerguntaDoItem:
         resultado = await hibrido.find_best_match(SENHA, _make_faq_repository([item]))
 
         assert resultado is not None and resultado.pergunta == SENHA
+
+
+# --- ranking (spec da F01, D30): só a avaliação o usa; o chat continua no find_best_match ---
+
+
+def _falha_da_api(falha: str) -> tuple[Exception, str]:
+    """A falha da OpenAI e o motivo que o aviso do log deve trazer (só o tipo e o status)."""
+    if falha == "limite-de-gasto":
+        resposta = httpx.Response(429, request=httpx.Request("POST", "http://openai.invalid/v1/embeddings"))
+        return RateLimitError("limite de gasto: sk-test-********WXYZ", response=resposta, body=None), (
+            "RateLimitError (HTTP 429)"
+        )
+    if falha == "api-error":
+        return APIError("falha na API: sk-test-********WXYZ", request=MagicMock(), body=None), "APIError"
+    return _falha_com_segredo(falha), _MOTIVO_DA_FALHA[falha]
+
+
+FALHAS_DA_API = ["chave-invalida", "fora-do-formato", "api-error", "limite-de-gasto"]
+
+
+def _posicoes(candidatos: Sequence[Any]) -> list[tuple[int, float]]:
+    return [(candidato.faq_item_id, candidato.score) for candidato in candidatos]
+
+
+class _GeradorPorTexto:
+    """Dublê do gerador: o vetor de cada texto sai de uma semente estável (crc32), igual em qualquer processo."""
+
+    DIMENSAO = 32
+
+    async def iter_batches(self, textos: Sequence[str]) -> AsyncIterator[EmbeddingBatch]:
+        yield await self.generate(textos)
+
+    async def generate(self, textos: Sequence[str]) -> EmbeddingBatch:
+        return EmbeddingBatch("m", tuple(textos), tuple(self._vetor(texto) for texto in textos))
+
+    def _vetor(self, texto: str) -> list[float]:
+        rng = random.Random(zlib.crc32(texto.encode("utf-8")))
+        return [rng.uniform(-1.0, 1.0) for _ in range(self.DIMENSAO)]
+
+
+class _RepositorioVetorial:
+    """Repositório de memória que se comporta como o do Postgres: cosseno por item, ordem por distância e id."""
+
+    def __init__(self, itens: list[FaqItem]) -> None:
+        self.itens = itens
+
+    async def list_all(self, only_active: bool = True) -> list[FaqItem]:
+        return self.itens
+
+    async def list_parafrases_without_embedding(self, faq_item_ids: Sequence[int]) -> list[FaqParafrase]:
+        return []
+
+    async def save_embedding_batch(self, pares: Sequence[tuple[int, list[float]]]) -> None:
+        return None
+
+    @staticmethod
+    def _distancia(a: Sequence[float], b: Sequence[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b, strict=True))
+        return 1.0 - dot / ((sum(x * x for x in a) ** 0.5) * (sum(y * y for y in b) ** 0.5))
+
+    def _ordenados(self, vetor: list[float], ids: list[int]) -> list[tuple[int, float]]:
+        pares = [
+            (item.id, self._distancia(vetor, list(item.embedding)))
+            for item in self.itens
+            if item.id in ids and item.embedding is not None
+        ]
+        return sorted(pares, key=lambda par: (par[1], par[0]))
+
+    async def find_nearest_by_embedding(self, vetor: list[float], ids: list[int]) -> tuple[FaqItem, float] | None:
+        ordenados = self._ordenados(vetor, ids)
+        if not ordenados:
+            return None
+        item_id, distancia = ordenados[0]
+        return next(item for item in self.itens if item.id == item_id), distancia
+
+    async def rank_by_embedding(self, vetor: list[float], ids: list[int], limit: int) -> list[tuple[int, float]]:
+        return self._ordenados(vetor, ids)[:limit]
+
+
+class TestRanking:
+    @pytest.mark.asyncio
+    async def test_fuzzy_ordena_por_score_e_desempata_por_id(self) -> None:
+        # Os ids 5 e 2 têm a mesma pergunta (mesmo score); o 9 fica abaixo de qualquer limiar e entra mesmo assim.
+        itens = [
+            _make_faq_item(5, SENHA, "r", "Conta"),
+            _make_faq_item(2, SENHA, "r", "Conta"),
+            _make_faq_item(9, PRAZO, "r", "Entrega"),
+            _make_faq_item(1, "Como recupero minha senha agora?", "r", "Conta"),
+        ]
+        pergunta = "Como recupero minha cenha?"
+        esperado = {
+            item.id: fuzz.token_sort_ratio(normalize_text(pergunta), normalize_text(item.pergunta)) / 100.0
+            for item in itens
+        }
+
+        candidatos = await FuzzySimilarityService().ranking(pergunta, _make_faq_repository(itens), 5)
+
+        ordem = sorted(esperado, key=lambda item_id: (-esperado[item_id], item_id))
+        assert [c.faq_item_id for c in candidatos] == ordem
+        assert [c.score for c in candidatos] == pytest.approx([esperado[item_id] for item_id in ordem])
+        assert ordem == [2, 5, 1, 9]
+        assert esperado[9] < 0.55 and 9 in ordem, "sem limiar: o item abaixo dele também entra"
+
+    @pytest.mark.asyncio
+    async def test_k_limita_e_k_maior_que_os_itens_devolve_todos(self) -> None:
+        itens = [_make_faq_item(i, f"pergunta numero {i}", "r", "Conta") for i in (1, 2, 3)]
+        servico = FuzzySimilarityService()
+
+        assert len(await servico.ranking("pergunta numero 1", _make_faq_repository(itens), 5)) == 3
+        assert len(await servico.ranking("pergunta numero 1", _make_faq_repository(itens), 2)) == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("backend", ["fuzzy", "embedding", "hybrid"])
+    @pytest.mark.parametrize("caso", ["so-pontuacao", "sem-itens-ativos"])
+    async def test_vazio_sem_pergunta_ou_sem_itens(self, backend: str, caso: str) -> None:
+        gerador = _make_generator()
+        embedding = _embedding_service(gerador)
+        servico: Any = {
+            "fuzzy": FuzzySimilarityService(),
+            "embedding": embedding,
+            "hybrid": HybridSimilarityService(FuzzySimilarityService(), embedding),
+        }[backend]
+        itens = [] if caso == "sem-itens-ativos" else [_make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")]
+        pergunta = "Como recupero minha senha?" if caso == "sem-itens-ativos" else "?!... --"
+
+        assert await servico.ranking(pergunta, _make_faq_repository(itens), 5) == []
+        assert gerador.chamadas == []
+
+    @pytest.mark.asyncio
+    async def test_embedding_gera_pendentes_e_usa_rank_by_embedding(self) -> None:
+        itens = [_make_real_item(2, PRAZO, RESPOSTA_PRAZO), _make_real_item(1, SENHA, RESPOSTA_SENHA)]
+        repositorio = _repositorio_com_parafrases([_parafrase(10, 1, "Esqueci minha senha")])
+        repositorio.list_all.return_value = itens
+        repositorio.rank_by_embedding.return_value = [(2, 0.1), (1, 0.3)]
+        gerador = _make_generator()
+
+        candidatos = await _embedding_service(gerador).ranking("Esqueci minha senha, e agora?", repositorio, 5)
+
+        # Itens por id, depois as paráfrases; a pergunta do visitante vai sozinha, normalizada.
+        assert gerador.chamadas_iter == [[TEXTO_SENHA, TEXTO_PRAZO, "esqueci minha senha"]]
+        assert gerador.chamadas_generate == [["esqueci minha senha e agora"]]
+        repositorio.list_parafrases_without_embedding.assert_awaited_once_with([2, 1])
+        repositorio.rank_by_embedding.assert_awaited_once_with([1.0, 0.0], [2, 1], 5)
+        assert _posicoes(candidatos) == [(2, pytest.approx(0.9)), (1, pytest.approx(0.7))]
+
+    @pytest.mark.asyncio
+    async def test_hybrid_usa_alpha_sem_parafrases(self) -> None:
+        vetores = {1: [1.0, 0.0], 2: [0.6, 0.8], 3: [0.0, 1.0]}
+        perguntas = {1: SENHA, 2: "Como recupero minha conta?", 3: PRAZO}
+        itens = [_make_faq_item(i, perguntas[i], "r", "Conta", embedding=vetores[i]) for i in (1, 2, 3)]
+        repositorio = _make_faq_repository(itens)
+        pergunta = "Como recupero minha cenha?"
+        # Oráculo a partir do dado bruto: cosseno do vetor da pergunta, [1, 0], com o de cada item.
+        esperado = {
+            i: 0.6 * vetores[i][0]
+            + 0.4 * fuzz.token_sort_ratio(normalize_text(pergunta), normalize_text(perguntas[i])) / 100.0
+            for i in (1, 2, 3)
+        }
+        servico = HybridSimilarityService(FuzzySimilarityService(), _embedding_service(_make_generator([1.0, 0.0])))
+
+        candidatos = await servico.ranking(pergunta, repositorio, 5)
+
+        ordem = sorted(esperado, key=lambda item_id: (-esperado[item_id], item_id))
+        assert [c.faq_item_id for c in candidatos] == ordem
+        assert [c.score for c in candidatos] == pytest.approx([esperado[i] for i in ordem])
+        repositorio.list_parafrases_without_embedding.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_confirmacao_repassa_sem_chamar_o_verificador(self) -> None:
+        candidatos = [SimpleNamespace(faq_item_id=7, score=0.75), SimpleNamespace(faq_item_id=3, score=0.62)]
+        candidatos.append(SimpleNamespace(faq_item_id=9, score=0.50))
+        primario = AsyncMock()
+        primario.ranking.return_value = candidatos
+        verificador = _VerificadorFalso(True)
+        servico = ConfirmingSimilarityService(primario, verificador, direct_answer_threshold=0.70)
+        repositorio = AsyncMock()
+
+        resultado = await servico.ranking("Quanto tempo leva pra entregar?", repositorio, 5)
+
+        assert resultado == candidatos
+        primario.ranking.assert_awaited_once_with("Quanto tempo leva pra entregar?", repositorio, 5)
+        assert verificador.chamadas == []
+        primario.find_best_match.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("falha", FALHAS_DA_API)
+    async def test_falhas_da_api_dao_ranking_do_fuzzy(self, falha: str, caplog: pytest.LogCaptureFixture) -> None:
+        erro, motivo = _falha_da_api(falha)
+        primario = AsyncMock()
+        primario.ranking.side_effect = erro
+        servico = FallbackSimilarityService(primario, FuzzySimilarityService(threshold=0.72))
+        item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")
+
+        with caplog.at_level(logging.WARNING, logger="app.services.similarity_service"):
+            candidatos = await servico.ranking(PERGUNTA_COM_ERRO_DE_DIGITACAO, _make_faq_repository([item]), 5)
+
+        assert _posicoes(candidatos) == [(1, pytest.approx(0.76))]
+        assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+            f"Falha na API OpenAI em ranking, usando fallback fuzzy: {motivo}"
+        ]
+        assert "WXYZ" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_sem_falha_o_fallback_devolve_o_ranking_do_primario(self) -> None:
+        candidatos = [SimpleNamespace(faq_item_id=4, score=0.8)]
+        primario = AsyncMock()
+        primario.ranking.return_value = candidatos
+        servico = FallbackSimilarityService(primario, FuzzySimilarityService(threshold=0.72))
+
+        assert await servico.ranking("qualquer", AsyncMock(), 5) == candidatos
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("falha", ["chave-invalida", "fora-do-formato"])
+    @pytest.mark.parametrize(
+        "destino",
+        ["handler-runtime", "handler-oserror", "stream-oserror", "stream-brokenpipe", "formatador"],
+    )
+    async def test_aviso_do_ranking_sobrevive_a_falha_do_destino_do_log(
+        self, falha: str, destino: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        erro, motivo = _falha_da_api(falha)
+        primario = AsyncMock()
+        primario.ranking.side_effect = erro
+        servico = FallbackSimilarityService(primario, FuzzySimilarityService(threshold=0.72))
+        handler: logging.Handler
+        if destino.startswith("handler-"):
+            handler = _HandlerQueFalha(RuntimeError("destino fora do ar") if "runtime" in destino else OSError(28, "x"))
+        else:
+            handler = _destino_que_engole_a_falha(destino)
+        logger = logging.getLogger("app.services.similarity_service")
+        logger.addHandler(handler)
+        try:
+            item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")
+            candidatos = await servico.ranking(PERGUNTA_COM_ERRO_DE_DIGITACAO, _make_faq_repository([item]), 5)
+        finally:
+            logger.removeHandler(handler)
+
+        saida = capsys.readouterr().err
+        assert _posicoes(candidatos) == [(1, pytest.approx(0.76))]
+        assert "Falha na API OpenAI em ranking, usando fallback fuzzy" in saida
+        assert motivo in saida
+        assert "WXYZ" not in saida
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("backend", ["fuzzy", "embedding"])
+    async def test_ranking_nao_muda_a_resposta_com_semente_fixa(self, backend: str) -> None:
+        rng = random.Random(20261207)
+        perguntas_dos_itens = [f"{rng.choice(_RAIZES)} {rng.choice(_ASSUNTOS)} {n}" for n in range(50)]
+        itens = [
+            _item_com_categoria(n + 1, pergunta, f"Resposta {n + 1}.", "Conta")
+            for n, pergunta in enumerate(perguntas_dos_itens)
+        ]
+        servico: Any
+        if backend == "fuzzy":
+            servico = FuzzySimilarityService()
+            repositorio: Any = _make_faq_repository(itens)
+        else:
+            servico = _embedding_service(cast(Any, _GeradorPorTexto()))
+            repositorio = _RepositorioVetorial(itens)
+        # 100 perguntas hostis e 100 que repetem um item: com o fuzzy, variações dele (de quase iguais a bem
+        # diferentes); com o embedding, o texto exato do item (cosseno 1) ou uma variação (vetor sem relação).
+        entradas = [_texto_hostil(rng) for _ in range(100)]
+        for _ in range(100):
+            item = rng.choice(itens)
+            if backend == "embedding" and rng.random() < 0.5:
+                entradas.append(texto_do_item(item.pergunta, item.resposta))
+            else:
+                entradas.append(_variacao(rng, item.pergunta))
+
+        acima = abaixo = 0
+        for entrada in entradas:
+            candidatos = await servico.ranking(entrada, repositorio, 5)
+            resposta = await servico.find_best_match(entrada, repositorio)
+
+            assert len(candidatos) <= 5
+            assert [c.score for c in candidatos] == sorted((c.score for c in candidatos), reverse=True), entrada
+            if candidatos and candidatos[0].score >= 0.55:
+                acima += 1
+                assert resposta is not None, entrada
+                assert resposta.faq_item_id == candidatos[0].faq_item_id, entrada
+                assert resposta.score == pytest.approx(candidatos[0].score), entrada
+            else:
+                abaixo += 1
+                assert resposta is None, entrada
+        assert acima >= 20 and abaixo >= 20, "a amostra precisa cobrir os dois lados do limiar"
+
+
+_RAIZES = ["como", "onde", "quando", "posso", "preciso", "quero"]
+_ASSUNTOS = ["alterar senha", "cancelar pedido", "trocar endereco", "baixar fatura", "ativar conta", "pedir reembolso"]
+
+
+def _variacao(rng: random.Random, texto: str) -> str:
+    """O texto com de 0 a 6 caracteres trocados: de quase igual a bem diferente."""
+    letras = list(texto)
+    for _ in range(rng.randint(0, 6)):
+        letras[rng.randrange(len(letras))] = rng.choice("abcdefghij")
+    return "".join(letras)

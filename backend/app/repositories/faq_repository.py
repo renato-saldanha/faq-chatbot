@@ -126,6 +126,33 @@ class FaqRepository:
         best_item, distance = row
         return best_item, distance
 
+    async def rank_by_embedding(
+        self, query_vector: list[float], candidate_ids: list[int], limit: int
+    ) -> list[tuple[int, float]]:
+        """Os `limit` itens mais próximos do vetor entre `candidate_ids`: pares (`faq_item_id`, menor distância).
+
+        Mesma subconsulta de `find_nearest_by_embedding` (a distância de um item é a menor entre a do vetor dele e
+        as das paráfrases dele), agrupada por item e ordenada por distância e `faq_item_id`. Só a avaliação usa
+        (spec da F01, D30 e D31); o chat continua na consulta do melhor item. O `limit` vai como parâmetro.
+        """
+        do_item = select(
+            FaqItem.id.label("faq_item_id"), FaqItem.embedding.cosine_distance(query_vector).label("distancia")
+        ).where(FaqItem.id.in_(candidate_ids), FaqItem.embedding.is_not(None))
+        das_parafrases = select(
+            FaqParafrase.faq_item_id.label("faq_item_id"),
+            FaqParafrase.embedding.cosine_distance(query_vector).label("distancia"),
+        ).where(FaqParafrase.faq_item_id.in_(candidate_ids), FaqParafrase.embedding.is_not(None))
+        distancias = union_all(do_item, das_parafrases).subquery("d")
+        menor_distancia = func.min(distancias.c.distancia)
+        query = (
+            select(distancias.c.faq_item_id, menor_distancia.label("distancia"))
+            .group_by(distancias.c.faq_item_id)
+            .order_by(menor_distancia, distancias.c.faq_item_id)
+            .limit(limit)
+        )
+        rows = (await self._session.execute(query)).all()
+        return [(int(faq_item_id), float(distancia)) for faq_item_id, distancia in rows]
+
     async def list_categorias(self) -> list[Categoria]:
         result = await self._session.execute(select(Categoria))
         return list(result.scalars().all())

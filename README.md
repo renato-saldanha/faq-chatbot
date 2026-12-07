@@ -119,6 +119,8 @@ Para rodar a avaliação contra o algoritmo ativo:
 docker compose exec backend python -m scripts.eval_similarity
 ```
 
+Cada caso mostra, na coluna "Posição", onde o item esperado ficou entre os 5 de maior score do algoritmo ativo, sem limiar nem confirmação (`posição 1` a `posição 5`, `fora dos 5`, ou `-` nos casos sem item esperado). A linha `Hit@1: <a>/<n> · Hit@5: <b>/<n>`, depois da latência média, conta, entre os casos com item esperado, os que o têm em 1º lugar e entre os 5 primeiros. Um caso errado com o item certo em 2º conta no Hit@5 e não no Hit@1, o que separa "o ranking está certo e o limiar cortou" de "o ranking está errado".
+
 A saída bruta de cada rodada está em [docs/similarity_eval_output.txt](docs/similarity_eval_output.txt).
 
 > A demo pública usa `fuzzy`, para não depender de chave de API nem gerar custo. Paráfrases funcionam melhor rodando localmente com `SIMILARITY_BACKEND=embedding`.
