@@ -2,6 +2,8 @@ import random
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import inspect
+from sqlalchemy.orm import make_transient_to_detached
 
 from app.models import Categoria, FaqItem, FaqParafrase
 from app.repositories.faq_repository import FaqRepository, VetorDoItem
@@ -122,6 +124,31 @@ async def test_update_com_resposta_nova_zera_embedding_e_apaga_parafrases():
     assert item.resposta == "outra resposta"
     assert item.embedding is None
     assert _apagou_parafrases_antes_do_commit(session, 7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lido", [None, [0.1, 0.2]], ids=["lido-sem-vetor", "lido-com-vetor"])
+@pytest.mark.parametrize("mudanca", ["pergunta", "resposta", "as-duas", "so-categoria-e-ativo"])
+async def test_update_leva_embedding_nulo_ao_update_so_quando_o_texto_muda(lido, mudanca):
+    # O ORM só põe no UPDATE o atributo com histórico. Com o item lido sem vetor (pendente), `embedding = None` não
+    # muda nada, e um lote do texto antigo gravado entre a leitura e o commit da edição (a guarda de
+    # `save_embedding_batch` ainda vê o texto antigo) deixaria o vetor antigo no texto novo (spec da F01,
+    # Assumption 44). O UPDATE da edição precisa levar `embedding = NULL` sempre que o texto muda.
+    item = FaqItem(id=7, categoria_id=1, pergunta="antiga", resposta="r", ativo=True, embedding=lido)
+    make_transient_to_detached(item)
+    pergunta = "nova" if mudanca in ("pergunta", "as-duas") else "antiga"
+    resposta = "outra" if mudanca in ("resposta", "as-duas") else "r"
+    repo = FaqRepository(_session_com_item(item))
+
+    await repo.update(7, categoria_id=2, pergunta=pergunta, resposta=resposta, ativo=mudanca != "so-categoria-e-ativo")
+
+    historico = inspect(item).attrs.embedding.history
+    if mudanca == "so-categoria-e-ativo":
+        assert not historico.has_changes()
+        assert item.embedding == lido
+    else:
+        assert list(historico.added) == [None]
+        assert item.embedding is None
 
 
 @pytest.mark.asyncio

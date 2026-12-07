@@ -4,6 +4,7 @@ from typing import NamedTuple, cast
 from sqlalchemy import Table, bindparam, delete, func, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import Categoria, FaqItem, FaqParafrase
 
@@ -51,6 +52,10 @@ class FaqRepository:
             # Zerar faz o backend embedding/hybrid recalcular na próxima consulta (ensure_embeddings só preenche
             # itens com embedding None).
             item.embedding = None
+            # Lido sem vetor (pendente), `embedding = None` não muda o atributo e o ORM o deixaria fora do UPDATE: um
+            # lote do texto antigo gravado depois da leitura (a guarda de `save_embedding_batch` ainda vê o texto
+            # antigo) ficaria no texto novo. Marcar força `embedding = NULL` no UPDATE (spec da F01, Assumption 44).
+            flag_modified(item, "embedding")
             # As paráfrases foram escritas para o texto antigo; com o novo, podem apontar a pergunta errada para o
             # item. Saem na mesma transação da edição (spec da F01, D21).
             await self._session.execute(delete(FaqParafrase).where(FaqParafrase.faq_item_id == faq_item_id))

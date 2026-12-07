@@ -1,5 +1,6 @@
 import io
 import logging
+import math
 import random
 import zlib
 from collections.abc import AsyncIterator, Sequence
@@ -1330,3 +1331,47 @@ def _variacao(rng: random.Random, texto: str) -> str:
     for _ in range(rng.randint(0, 6)):
         letras[rng.randrange(len(letras))] = rng.choice("abcdefghij")
     return "".join(letras)
+
+
+class TestLimiarNaBorda:
+    """Regra 1: abaixo de `SIMILARITY_THRESHOLD`, "não encontrei"; com o score exatamente no limiar, responde."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("backend", ["fuzzy", "embedding", "hybrid"])
+    async def test_score_no_limiar_responde_e_logo_abaixo_nao(
+        self, backend: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pergunta = "Como recupero minha cenha?"
+        fuzzy_bruto = fuzz.token_sort_ratio(normalize_text(pergunta), normalize_text(SENHA)) / 100.0
+        if backend == "fuzzy":
+            item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta")
+            score = fuzzy_bruto
+            repositorio = _make_faq_repository([item])
+        elif backend == "embedding":
+            # 7/16 e 9/16 são exatos em ponto flutuante: o score 1 - distância cai exatamente em 0,5625.
+            item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+            score = 0.5625
+            repositorio = _make_faq_repository([item], nearest=(item, 0.4375))
+        else:
+            # Cosseno 1 (o vetor do item é igual ao da pergunta) e a fórmula do híbrido com ALPHA = 0,6.
+            item = _make_faq_item(1, SENHA, RESPOSTA_SENHA, "Conta", embedding=[1.0, 0.0])
+            score = 0.6 * 1.0 + (1 - 0.6) * fuzzy_bruto
+            repositorio = _make_faq_repository([item])
+
+        def servico(limiar: float) -> Any:
+            monkeypatch.setattr(
+                similarity_service, "get_settings", lambda: SimpleNamespace(similarity_threshold=limiar)
+            )
+            embedding = _embedding_service(_make_generator([1.0, 0.0]))
+            return {
+                "fuzzy": FuzzySimilarityService(),
+                "embedding": embedding,
+                "hybrid": HybridSimilarityService(FuzzySimilarityService(), embedding),
+            }[backend]
+
+        no_limiar = await servico(score).find_best_match(pergunta, repositorio)
+        logo_abaixo = await servico(math.nextafter(score, 2.0)).find_best_match(pergunta, repositorio)
+
+        assert no_limiar is not None and no_limiar.faq_item_id == 1
+        assert no_limiar.score == score
+        assert logo_abaixo is None
