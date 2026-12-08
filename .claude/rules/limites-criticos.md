@@ -23,3 +23,4 @@ Constante com limite de domínio é nomeada no topo do módulo (nunca `if x > 50
 | Itens na demo | 100 (`DEMO_MAX_FAQ_ITEMS`), ativos e inativos | 409 / PRD §6 F07 |
 | Cache de embedding | 5.000 entradas (`EMBEDDING_CACHE_MAX_ENTRIES`) | apaga as 500 de uso mais antigo / PRD §6 F02 |
 | Token de isenção | pelo menos 32 caracteres aleatórios | vazio desliga a isenção / PRD §6 F05 |
+| Segredo do JWT do admin na demo | pelo menos 32 caracteres (`JWT_SECRET_KEY_MIN_CARACTERES`), diferente do padrão | com `DEMO_MODE=1`, o backend não sobe / `docs/ARQUITETURA.md` §Convenções de código (backend Python) |
