@@ -64,11 +64,13 @@ async def verify_otp(
 
 
 @router.get("/session", response_model=AuthOkResponse, dependencies=[Depends(require_admin_session)])
-async def session() -> AuthOkResponse:
+async def session(response: Response) -> AuthOkResponse:
     """Diz se o cookie de sessão ainda vale: a tela de login leva direto ao painel quem já está autenticado.
 
-    Sem cookie, ou com o JWT inválido ou expirado, `require_admin_session` responde 401.
+    Sem cookie, ou com o JWT inválido ou expirado, `require_admin_session` responde 401. O 200 vai com `no-store`
+    porque, guardado em cache depois do logout, levaria a tela de login ao painel com a sessão já encerrada.
     """
+    response.headers["Cache-Control"] = "no-store"
     return AuthOkResponse(authenticated=True)
 
 

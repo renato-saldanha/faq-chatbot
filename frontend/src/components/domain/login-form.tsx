@@ -20,10 +20,10 @@ export function LoginForm() {
   const setAuthenticated = useAuthStore((s) => s.setAuthenticated);
 
   // Quem já entrou e volta pelo "Painel interno" vai direto ao painel. O estado guardado no navegador não expira e o
-  // cookie dura 8 h, então só o backend sabe se a sessão ainda vale. A consulta roda só ao abrir a tela: depois do
-  // código verificado, o VerifyForm já leva ao painel.
+  // cookie dura 8 h, então só o backend sabe se a sessão ainda vale. A consulta roda só ao abrir a tela e é descartada
+  // quando o código é pedido: dali em diante quem decide é o VerifyForm, e uma resposta atrasada não o desfaz.
   useEffect(() => {
-    if (!hasHydrated || !useAuthStore.getState().isAuthenticated) return;
+    if (!hasHydrated || step !== "email" || !useAuthStore.getState().isAuthenticated) return;
     let ativo = true;
     api
       .get<{ authenticated: boolean }>("/api/auth/session")
@@ -37,7 +37,7 @@ export function LoginForm() {
     return () => {
       ativo = false;
     };
-  }, [hasHydrated, router, setAuthenticated]);
+  }, [hasHydrated, step, router, setAuthenticated]);
 
   const mutation = useMutation({
     mutationFn: () => api.post<OtpRequestResponse | undefined>("/api/auth/otp/request", { email }),

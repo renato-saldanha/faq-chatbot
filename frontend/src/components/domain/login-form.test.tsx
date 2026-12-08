@@ -133,6 +133,29 @@ describe("LoginForm com sessão guardada no navegador", () => {
     expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
   });
 
+  it("um 401 que chega depois de o código ser pedido não desfaz a autenticação", async () => {
+    let rejeitar: (motivo: unknown) => void = () => undefined;
+    const pendente = new Promise<never>((_, reject) => {
+      rejeitar = reject;
+    });
+    pendente.catch(() => undefined);
+    vi.mocked(api.get).mockReturnValueOnce(pendente);
+    vi.mocked(api.post).mockResolvedValueOnce(undefined);
+    const user = userEvent.setup();
+    renderWithClient(<LoginForm />);
+
+    await user.type(screen.getByLabelText("E-mail"), "usuario@example.com");
+    await user.click(screen.getByRole("button", { name: "Enviar código" }));
+    expect(await screen.findByLabelText("Código de 6 dígitos")).toBeInTheDocument();
+
+    // o VerifyForm pode ter autenticado nesse meio-tempo: a resposta velha não pode apagar isso
+    await act(async () => {
+      rejeitar(new ApiError(401, "Sessão inválida ou expirada"));
+      await pendente.catch(() => undefined);
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  });
+
   it("sem estado de autenticado guardado, não consulta a sessão", () => {
     useAuthStore.setState({ isAuthenticated: false });
     renderWithClient(<LoginForm />);
