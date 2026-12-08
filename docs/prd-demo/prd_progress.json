@@ -112,12 +112,12 @@
       "priority": 2,
       "wave": 1,
       "dependencies": [],
-      "status": "pending",
+      "status": "implemented",
       "cycles": 0,
-      "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-04T18:45:11Z",
+      "failure_reason": "blocked (external): CLI-GATES-02 — a branch não foi publicada nem tem PR, então o CI não rodou para o commit cffd67a",
+      "report_path": "docs/F08-atualizacao-de-dependencias-do-frontend/eval-report-2026-12-08T12-48-05Z.md",
+      "started_at": "2026-12-08T12:35:15Z",
+      "updated_at": "2026-12-08T15:09:55Z",
       "completed_at": null
     }
   }
