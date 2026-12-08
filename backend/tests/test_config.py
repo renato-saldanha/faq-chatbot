@@ -86,8 +86,9 @@ class TestSegredoDoJwtNaDemo:
         padrao_longo = "padrao-futuro-versionado-" + "x" * _MINIMO
         monkeypatch.setattr(config, "JWT_SECRET_KEY_PADRAO", padrao_longo)
 
-        with pytest.raises(ConfiguracaoInseguraError, match="JWT_SECRET_KEY"):
-            Settings(demo_mode=True, jwt_secret_key=padrao_longo)
+        for segredo in (padrao_longo, " " + padrao_longo + " "):
+            with pytest.raises(ConfiguracaoInseguraError, match="JWT_SECRET_KEY"):
+                Settings(demo_mode=True, jwt_secret_key=segredo)
 
     def test_demo_aceita_segredo_a_partir_do_minimo(self) -> None:
         gerador = random.Random(_SEMENTE)

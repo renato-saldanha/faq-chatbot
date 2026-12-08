@@ -306,6 +306,7 @@ import urllib.request
 sys.path.insert(0, os.getcwd())
 os.environ["DEMO_MODE"] = "1"
 os.environ["IP_HASH_SECRET"] = "f03-segredo-de-teste"
+os.environ["JWT_SECRET_KEY"] = "f03-jwt-segredo-de-teste-com-mais-de-32-caracteres"  # exigido com DEMO_MODE=1 desde a PR #40
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/faq_chatbot"
 os.environ["SIMILARITY_BACKEND"] = "fuzzy"
 
@@ -375,6 +376,7 @@ import tempfile
 sys.path.insert(0, os.getcwd())
 os.environ["DEMO_MODE"] = "1"
 os.environ["IP_HASH_SECRET"] = ""
+os.environ["JWT_SECRET_KEY"] = "f03-jwt-segredo-de-teste-com-mais-de-32-caracteres"  # exigido com DEMO_MODE=1 desde a PR #40
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/faq_chatbot"
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -856,7 +858,7 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 | `frontend/src/components/domain/chat-blocked-card.test.tsx` | Component | Cartão de bloqueio | 100% |
 | `frontend/e2e/demo/sessao.spec.ts` | E2E (stack `docker-compose.demo.yml`) | Sessão por carregamento, recarga, duas abas, cartão de bloqueio | Fluxos principais |
 
-**`backend/tests/test_config.py` (novas funções):**
+**`backend/tests/test_config.py` (novas funções):** nas funções com `demo_mode=True`, o `Settings` recebe também `jwt_secret_key` sintético com 32 caracteres ou mais. Sem ele, desde a PR #40, a construção falha antes com `ConfiguracaoInseguraError`.
 
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
@@ -927,7 +929,7 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 
 | Test Function | Description | Assertions |
 |---------------|-------------|------------|
-| `test_uvicorn_nao_sobe_sem_ip_hash_secret` | `subprocess` de `uvicorn app.main:app --port 0` com `DEMO_MODE=1` e `IP_HASH_SECRET=""`, `cwd=backend/` | Código ≠ 0, saída com a mensagem, sem "Uvicorn running" |
+| `test_uvicorn_nao_sobe_sem_ip_hash_secret` | `subprocess` de `uvicorn app.main:app --port 0` com `DEMO_MODE=1`, `IP_HASH_SECRET=""` e `JWT_SECRET_KEY=f03-jwt-segredo-de-teste-com-mais-de-32-caracteres`, `cwd=backend/` | Código ≠ 0, saída com a mensagem, sem "Uvicorn running" |
 
 **`backend/tests/integration/test_limites_demo_pg.py`** (pula sem `TEST_DATABASE_URL`; aplica `alembic upgrade head` na base de teste; `ControllableClock` via `app.dependency_overrides[get_clock]`; cliente `httpx.AsyncClient` com `ASGITransport` e `get_db_session` apontado para a base de teste):
 
