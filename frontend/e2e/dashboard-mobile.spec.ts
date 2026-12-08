@@ -3,8 +3,9 @@ import { STORAGE_STATE } from "./helpers/storage-state";
 
 test.use({ storageState: STORAGE_STATE });
 
-// O PRD prevê o painel no desktop ou no celular (docs/prd-demo/PRD.md §Behavioral Profile): a barra cabe na tela estreita.
-for (const largura of [320, 360, 390]) {
+// Quem testa a demo chega ao painel pelo "Painel interno" (README.md §Abrir a demo) e acessa pelo navegador, no desktop
+// ou no celular (docs/prd-demo/PRD.md §Behavioral Profile): a barra cabe na tela estreita.
+for (const largura of [320, 360, 390, 430]) {
   test(`barra do painel cabe em ${largura} px, sem rolagem horizontal nem link quebrado`, async ({ page }) => {
     await page.setViewportSize({ width: largura, height: 740 });
     await page.goto("/faq");
