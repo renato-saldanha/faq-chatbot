@@ -61,12 +61,17 @@ test.describe.serial("Painel admin autenticado", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test("com o cookie de sessão vencido, abrir o painel leva ao login", async ({ page }) => {
+  test("com o cookie de sessão vencido, abrir o painel leva ao login e o Voltar sai dele", async ({ page }) => {
     await page.context().clearCookies();
+    await page.goto("/");
     await page.goto("/faq");
 
     await expect(page).toHaveURL(/\/login/);
     await expect(page.getByLabel("E-mail")).toBeVisible();
+
+    // o painel não fica no histórico: o Voltar leva ao chat, não ao painel que mandaria ao login de novo
+    await page.goBack();
+    await expect(page).toHaveURL(/localhost:3000\/$/);
   });
 
   test("logout limpa a sessão e bloqueia o acesso ao painel", async ({ page }) => {

@@ -37,7 +37,7 @@ describe("DashboardLayout", () => {
     expect(screen.getByRole("link", { name: "Voltar ao chat" })).toHaveAttribute("href", "/");
   });
 
-  it("com o cookie de sessão vencido (401), desliga o estado de autenticado e leva ao login", async () => {
+  it("com o cookie de sessão vencido (401), desliga o estado de autenticado e leva ao login sem empilhar o painel", async () => {
     vi.mocked(api.get).mockRejectedValueOnce(new ApiError(401, "Sessão inválida ou expirada"));
     render(
       <DashboardLayout>
@@ -45,8 +45,9 @@ describe("DashboardLayout", () => {
       </DashboardLayout>,
     );
 
+    // replace: o Voltar do navegador na tela de login não cai de novo no painel, que mandaria ao login outra vez
     await waitFor(() => {
-      expect(router.push).toHaveBeenCalledWith("/login");
+      expect(router.replace).toHaveBeenCalledWith("/login");
     });
     expect(api.get).toHaveBeenCalledWith("/api/auth/session");
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
@@ -71,7 +72,7 @@ describe("DashboardLayout", () => {
       await falha.catch(() => undefined);
     });
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
-    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
     expect(screen.getByText("conteúdo")).toBeInTheDocument();
   });
 });

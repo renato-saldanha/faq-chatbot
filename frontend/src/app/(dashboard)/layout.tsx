@@ -13,9 +13,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const setAuthenticated = useAuthStore((s) => s.setAuthenticated);
   const router = useRouter();
 
+  // replace: com push, o Voltar do navegador na tela de login cairia de novo no painel, que mandaria ao login outra vez
   useEffect(() => {
     if (hasHydrated && !isAuthenticated) {
-      router.push("/login");
+      router.replace("/login");
     }
   }, [hasHydrated, isAuthenticated, router]);
 
