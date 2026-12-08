@@ -34,6 +34,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <nav className="dashboard-nav">
         <span className="dashboard-brand">Admin</span>
         <div className="dashboard-links">
+          <Link href="/">Voltar ao chat</Link>
           <Link href="/metricas">Métricas</Link>
           <Link href="/faq">FAQ</Link>
           <ThemeToggle />

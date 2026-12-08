@@ -411,6 +411,19 @@ h2 {
   max-width: 400px;
 }
 
+.auth-back-link {
+  display: inline-block;
+  margin-bottom: 16px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.auth-back-link:hover {
+  color: var(--primary);
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;
@@ -496,6 +509,7 @@ h2 {
   text-decoration: none;
   font-size: 14.5px;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.15s ease;
 }
 
@@ -530,6 +544,20 @@ h2 {
 .dashboard-logout:hover {
   border-color: var(--nav-text);
   color: #fff;
+}
+
+/* No celular a barra não cabe numa linha: a marca e os links quebram linha em vez de passar da largura da tela. */
+@media (max-width: 640px) {
+  .dashboard-nav {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 16px;
+  }
+
+  .dashboard-links {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
 }
 
 .metrics-error {
