@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
+from app.api._deps import require_admin_session
 from app.auth.otp_store import OtpStore, get_otp_store
 from app.config import Settings, get_settings
 from app.services.auth_service import AuthService
@@ -59,6 +60,15 @@ async def verify_otp(
         samesite="strict",
         max_age=8 * 60 * 60,
     )
+    return AuthOkResponse(authenticated=True)
+
+
+@router.get("/session", response_model=AuthOkResponse, dependencies=[Depends(require_admin_session)])
+async def session() -> AuthOkResponse:
+    """Diz se o cookie de sessão ainda vale: a tela de login leva direto ao painel quem já está autenticado.
+
+    Sem cookie, ou com o JWT inválido ou expirado, `require_admin_session` responde 401.
+    """
     return AuthOkResponse(authenticated=True)
 
 

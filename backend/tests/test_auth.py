@@ -1,8 +1,12 @@
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 from fastapi.testclient import TestClient
+from jose import jwt
 
 from app.api.auth import get_auth_service
+from app.auth.jwt import create_session_token
+from app.config import get_settings
 from app.main import app
 
 
@@ -62,3 +66,39 @@ class TestLogout:
 
         assert response.status_code == 200
         assert response.json() == {"authenticated": False}
+
+
+class TestSessao:
+    """A tela de login pergunta se a sessão ainda vale antes de levar o admin direto ao painel."""
+
+    def test_cookie_valido_retorna_200_authenticated_true(self) -> None:
+        client = TestClient(app, cookies={"session": create_session_token("admin@example.com")})
+        response = client.get("/api/auth/session")
+
+        assert response.status_code == 200
+        assert response.json() == {"authenticated": True}
+
+    def test_sem_cookie_retorna_401(self) -> None:
+        response = TestClient(app).get("/api/auth/session")
+
+        assert response.status_code == 401
+
+    def test_token_assinado_com_outra_chave_retorna_401(self) -> None:
+        settings = get_settings()
+        expira = datetime.now(UTC) + timedelta(minutes=5)
+        forjado = jwt.encode(
+            {"sub": "admin@example.com", "exp": expira}, "outra-chave-qualquer", algorithm=settings.jwt_algorithm
+        )
+        response = TestClient(app, cookies={"session": forjado}).get("/api/auth/session")
+
+        assert response.status_code == 401
+
+    def test_token_expirado_retorna_401(self) -> None:
+        settings = get_settings()
+        expirou = datetime.now(UTC) - timedelta(minutes=1)
+        vencido = jwt.encode(
+            {"sub": "admin@example.com", "exp": expirou}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm
+        )
+        response = TestClient(app, cookies={"session": vencido}).get("/api/auth/session")
+
+        assert response.status_code == 401

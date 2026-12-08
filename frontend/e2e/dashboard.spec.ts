@@ -38,6 +38,29 @@ test.describe.serial("Painel admin autenticado", () => {
     await expect(page.locator(".metrics-error")).toHaveCount(0);
   });
 
+  test("com a sessão válida, a tela de login leva direto ao painel", async ({ page }) => {
+    await page.goto("/login");
+
+    await expect(page).toHaveURL(/\/faq/);
+    await expect(page.getByRole("heading", { name: "Base de Conhecimento" })).toBeVisible();
+  });
+
+  test("com o cookie de sessão vencido, a tela de login mostra o formulário e esquece a sessão guardada", async ({
+    page,
+  }) => {
+    // o navegador ainda diz "autenticado" (localStorage), mas o cookie que o backend confere sumiu
+    await page.context().clearCookies();
+    await page.goto("/login");
+
+    await expect(page.getByLabel("E-mail")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => JSON.parse(localStorage.getItem("auth-store") ?? "{}").state?.isAuthenticated),
+      )
+      .toBe(false);
+    await expect(page).toHaveURL(/\/login/);
+  });
+
   test("logout limpa a sessão e bloqueia o acesso ao painel", async ({ page }) => {
     await page.goto("/faq");
     await page.getByRole("button", { name: "Sair" }).click();
