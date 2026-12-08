@@ -38,6 +38,42 @@ test.describe.serial("Painel admin autenticado", () => {
     await expect(page.locator(".metrics-error")).toHaveCount(0);
   });
 
+  test("com a sessão válida, a tela de login leva direto ao painel", async ({ page }) => {
+    await page.goto("/login");
+
+    await expect(page).toHaveURL(/\/faq/);
+    await expect(page.getByRole("heading", { name: "Base de Conhecimento" })).toBeVisible();
+  });
+
+  test("com o cookie de sessão vencido, a tela de login mostra o formulário e esquece a sessão guardada", async ({
+    page,
+  }) => {
+    // o navegador ainda diz "autenticado" (localStorage), mas o cookie que o backend confere sumiu
+    await page.context().clearCookies();
+    await page.goto("/login");
+
+    await expect(page.getByLabel("E-mail")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => JSON.parse(localStorage.getItem("auth-store") ?? "{}").state?.isAuthenticated),
+      )
+      .toBe(false);
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test("com o cookie de sessão vencido, abrir o painel leva ao login e o Voltar sai dele", async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto("/");
+    await page.goto("/faq");
+
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByLabel("E-mail")).toBeVisible();
+
+    // o painel não fica no histórico: o Voltar leva ao chat, não ao painel que mandaria ao login de novo
+    await page.goBack();
+    await expect(page).toHaveURL(/localhost:3000\/$/);
+  });
+
   test("logout limpa a sessão e bloqueia o acesso ao painel", async ({ page }) => {
     await page.goto("/faq");
     await page.getByRole("button", { name: "Sair" }).click();

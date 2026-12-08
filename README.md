@@ -81,6 +81,7 @@ Chat (público)
 Admin (sessão obrigatória)
   POST /api/auth/otp/request → código por e-mail
   POST /api/auth/otp/verify  → cookie httpOnly com JWT (HS256)
+  GET  /api/auth/session     → 200 se o cookie ainda vale, 401 se não; o login leva direto ao painel e o painel volta ao login
   /api/faq/* e /api/metrics/*
     → require_admin_session valida o JWT antes de qualquer outra coisa
       → FaqRepository (CRUD) | repositórios de métricas (dashboard)
