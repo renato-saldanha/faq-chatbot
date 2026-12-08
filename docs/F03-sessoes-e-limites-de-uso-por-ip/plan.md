@@ -34,7 +34,7 @@
 
 **10. Tipos e cliente HTTP** - Acrescentar os tipos de sessão, de bloqueio e dos campos novos da resposta, e expor o corpo da resposta nos erros de API. Ver spec, Seção 4 (Frontend).
 
-**11. Sessão por carregamento** - Criar o hook que abre exatamente uma sessão por carregamento da página, guarda o identificador só na memória e expõe os estados de preparação, bloqueio, encerramento, expiração e indisponibilidade. Ver spec, Seção 1 (Fluxos de UX).
+**11. Sessão por carregamento** - Antes de começar, resolver com o dono a decisão em aberto sobre a volta do painel ao chat (spec, Seção 3, "Riscos registrados"). Criar o hook que abre exatamente uma sessão por carregamento da página, guarda o identificador só na memória e expõe os estados de preparação, bloqueio, encerramento, expiração e indisponibilidade. Ver spec, Seção 1 (Fluxos de UX).
 
 **12. Janela de chat e cartão de bloqueio** - Ligar o hook à janela de chat no modo demonstração e criar o cartão de bloqueio e o texto com e-mail clicável, com estilos nos temas claro e escuro. Fora do modo demonstração, a tela continua como hoje. Ver spec, Seção 1 (Fluxos de UX) e Seção 4.
 

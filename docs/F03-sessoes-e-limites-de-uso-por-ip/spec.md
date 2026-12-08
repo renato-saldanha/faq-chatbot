@@ -137,6 +137,13 @@ Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a
 - **Falsificação do cabeçalho (verificado em 04/12/2026):** `X-Forwarded-For`, `X-Real-IP` e `X-Vercel-Forwarded-For` forjados com `203.0.113.7` não chegaram ao backend, nem pelo frontend nem na chamada direta ao backend: a Vercel os substituiu pelo IP real. No `docker compose` local, o cabeçalho é confiado como chega.
 - **Logs da plataforma:** "linha de log" foi interpretada como a saída do processo do backend (logs da aplicação e do servidor). Os logs de requisição da própria Vercel ficam fora do produto e não foram sondados.
 - Nenhum limite numérico do contrato tem folga abaixo de 20% (o contrato não afirma limites de tempo).
+- **Volta do painel ao chat consome sessões (decisão em aberto, responsável: dono do projeto, antes da etapa 11 do plano; registrado em 08/12/2026):**
+  - Desde as PRs #37 e #39, a tela de login e a barra do painel têm o link "Voltar ao chat", e quem ainda tem sessão de admin vai direto do "Painel interno" ao painel. Os links são navegação do Next (`<Link>`), sem recarregar a página, mas a página `/` monta de novo.
+  - Com a decisão da tabela acima (identificador só em estado React, cache em módulo descartado), cada volta ao chat abriria uma sessão nova. Quem avalia a demo e alterna entre chat e painel gasta uma sessão por volta. Com 2 sessões por ciclo, a segunda volta já é a 3ª criação, que bloqueia o IP por `DEMO_BLOCK_DAYS`.
+  - O PRD fala em "cada carregamento da página" e não diz se uma navegação interna conta como carregamento. Opções:
+    1. Guardar o identificador em módulo, a alternativa descartada na tabela. A sessão sobrevive à navegação interna e só uma carga completa (F5, URL nova) abre outra. Muda a decisão "Uma sessão por carregamento" e o item `UI-SESSION-03` do contrato precisa cobrir a volta do painel.
+    2. Manter a decisão e aceitar o consumo, avisando no painel que voltar ao chat abre uma conversa nova.
+    3. Não contar sessão para quem tem sessão de admin válida. Muda a regra do PRD §6 F03 e passa pela regeneração do PRD.
 
 ### Baseline probes
 
