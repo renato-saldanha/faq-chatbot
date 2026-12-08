@@ -594,7 +594,7 @@ for cabecalhos, rotulo in ((None, "sem cabeçalhos extras"), (forjado, "com cabe
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
-| `docker-compose.demo.yml` | New | Stack local do modo demonstração | Sobrepõe o `docker-compose.yml`: backend com `DEMO_MODE=1`, `IP_HASH_SECRET=f03-segredo-de-teste`, `SIMILARITY_BACKEND=fuzzy`, `SIMILARITY_THRESHOLD=0.55`; frontend com build arg `NEXT_PUBLIC_DEMO=1` |
+| `docker-compose.demo.yml` | New | Stack local do modo demonstração | Sobrepõe o `docker-compose.yml`: backend com `DEMO_MODE=1`, `IP_HASH_SECRET=f03-segredo-de-teste`, `JWT_SECRET_KEY=f03-jwt-segredo-de-teste-com-mais-de-32-caracteres` (exigido com `DEMO_MODE=1` desde a PR #40), `SIMILARITY_BACKEND=fuzzy`, `SIMILARITY_THRESHOLD=0.55`; frontend com build arg `NEXT_PUBLIC_DEMO=1` |
 | `.github/workflows/ci.yml` | Modified | CI | Job `backend`: serviço `pgvector/pgvector:pg16` e `TEST_DATABASE_URL` para os testes de integração |
 | `.env.example` | Modified | Variáveis de exemplo | Bloco comentado com `IP_HASH_SECRET` e as variáveis `DEMO_*` |
 | `README.md` | Modified | Tabela de variáveis | Linhas de `IP_HASH_SECRET`, `DEMO_CONTACT_EMAIL`, `DEMO_SESSIONS_PER_IP`, `DEMO_QUESTIONS_PER_SESSION`, `DEMO_QUESTIONS_PER_MINUTE`, `DEMO_CYCLE_DAYS` e `DEMO_BLOCK_DAYS`, sem informar os valores usados na demo publicada para `DEMO_CYCLE_DAYS` e `DEMO_BLOCK_DAYS` |

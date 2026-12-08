@@ -39,7 +39,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 - **Arquitetura em camadas com injeção de dependência.** `api → services → repositories → models`, e nenhuma camada pula a de baixo. Os services são testados com fakes, sem precisar de um Postgres rodando.
 - **Login sem senha e com proteção contra força bruta.** Código OTP de 6 dígitos e sessão em JWT num cookie `httpOnly` / `secure` / `samesite=strict`. Há limites separados para pedir código (3 a cada 15 min) e para tentar validá-lo (5 a cada 15 min).
 - **Demo serverless sem estado.** Na Vercel não há memória compartilhada entre invocações nem servidor de e-mail. No modo demonstração, o código OTP é derivado por HMAC-SHA256 do segredo, do e-mail e de uma janela de 5 minutos, então qualquer instância valida um código gerado por outra.
-- **Testes em três níveis.** 96 testes no backend (pytest), 38 no frontend (Vitest + Testing Library) e 9 E2E (Playwright) rodando contra a stack Docker real. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
+- **Testes em três níveis.** 114 testes no backend (pytest), 47 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
 
 ## Stack
 
@@ -162,7 +162,7 @@ Todas estão em [.env.example](.env.example).
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small` |
 | `ADMIN_EMAIL` | Único e-mail autorizado a entrar no painel |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Envio do código OTP. Vazio, o código vai para o log |
-| `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção: com `DEMO_MODE=1`, o backend não sobe com o valor padrão nem com menos de 32 caracteres (gere com `openssl rand -hex 32`) |
+| `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção: com `DEMO_MODE=1`, o backend não sobe com o valor padrão nem com menos de 32 caracteres, sem contar espaços nas pontas (gere com `openssl rand -hex 32`) |
 | `DEMO_MODE` | `1` liga o modo demonstração (OTP derivado por HMAC e devolvido na resposta) |
 | `COOKIE_SECURE` | `true` por padrão. Use `false` só em HTTP local fora de localhost |
 | `CORS_ORIGINS` | Origens permitidas, separadas por vírgula. Padrão `http://localhost:3000` |
@@ -196,7 +196,7 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 ```bash
 # Backend
 cd backend
-pytest tests/ -v            # 96 testes
+pytest tests/ -v            # 114 testes
 ruff check . && mypy app/
 
 # Frontend

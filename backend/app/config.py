@@ -11,9 +11,18 @@ JWT_SECRET_KEY_PADRAO = "change-me-in-production"
 JWT_SECRET_KEY_MIN_CARACTERES = 32
 
 
+class ConfiguracaoInseguraError(RuntimeError):
+    """Configuração que deixaria a demo pública aberta: o backend não sobe.
+
+    Não é `ValueError` de propósito: o Pydantic embrulha `ValueError` num `ValidationError` que guarda a entrada inteira
+    lida do ambiente (`errors()`, `json()`); esta exceção sobe sem a entrada, só com a mensagem fixa.
+    """
+
+
 class Settings(BaseSettings):
-    # hide_input_in_errors: o texto de um erro de validação iria para o log com os valores lidos do ambiente
-    # (DATABASE_URL com a senha, OPENAI_API_KEY, JWT_SECRET_KEY); sem ele, a falha da trava abaixo vazaria segredos.
+    # hide_input_in_errors: com um valor malformado, o texto do erro de validação iria para o log com os valores lidos
+    # do ambiente (DATABASE_URL com a senha, OPENAI_API_KEY, JWT_SECRET_KEY). Limite: errors() e json() do
+    # ValidationError ainda trazem a entrada, e nenhum código os registra.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+asyncpg://postgres:postgres@postgres:5432/faq_chatbot"
@@ -58,13 +67,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def exigir_segredo_forte_na_demo(self) -> Self:
-        segredo_fraco = (
-            self.jwt_secret_key == JWT_SECRET_KEY_PADRAO or len(self.jwt_secret_key) < JWT_SECRET_KEY_MIN_CARACTERES
-        )
+        # espaços nas pontas não contam, como em IP_HASH_SECRET (spec da F03, Assumption 15)
+        segredo = self.jwt_secret_key.strip()
+        segredo_fraco = segredo == JWT_SECRET_KEY_PADRAO or len(segredo) < JWT_SECRET_KEY_MIN_CARACTERES
         if self.demo_mode and segredo_fraco:
-            raise ValueError(
-                f"JWT_SECRET_KEY precisa ter pelo menos {JWT_SECRET_KEY_MIN_CARACTERES} caracteres aleatórios, "
-                "diferente do padrão, com DEMO_MODE ligado (gere com `openssl rand -hex 32`)"
+            raise ConfiguracaoInseguraError(
+                f"JWT_SECRET_KEY precisa ter pelo menos {JWT_SECRET_KEY_MIN_CARACTERES} caracteres, sem contar espaços "
+                "nas pontas, e ser diferente do padrão, com DEMO_MODE ligado (gere com `openssl rand -hex 32`)"
             )
         return self
 
