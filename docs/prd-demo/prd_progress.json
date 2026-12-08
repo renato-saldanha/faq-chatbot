@@ -112,13 +112,13 @@
       "priority": 2,
       "wave": 1,
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "cycles": 0,
       "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-04T18:45:11Z",
-      "completed_at": null
+      "report_path": "docs/F08-atualizacao-de-dependencias-do-frontend/eval-report-2026-12-08T15-15-01Z.md",
+      "started_at": "2026-12-08T12:35:15Z",
+      "updated_at": "2026-12-08T15:33:25Z",
+      "completed_at": "2026-12-08T15:33:25Z"
     }
   }
 }
