@@ -140,10 +140,10 @@ Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a
 - **Volta do painel ao chat consome sessões (decisão em aberto, responsável: dono do projeto, antes da etapa 11 do plano; registrado em 08/12/2026):**
   - Desde as PRs #37 e #39, a tela de login e a barra do painel têm o link "Voltar ao chat", e quem ainda tem sessão de admin vai direto do "Painel interno" ao painel. Os links são navegação do Next (`<Link>`), sem recarregar a página, mas a página `/` monta de novo.
   - Com a decisão da tabela acima (identificador só em estado React, cache em módulo descartado), cada volta ao chat abriria uma sessão nova. Quem avalia a demo e alterna entre chat e painel gasta uma sessão por volta. Com 2 sessões por ciclo, a segunda volta já é a 3ª criação, que bloqueia o IP por `DEMO_BLOCK_DAYS`.
-  - O PRD fala em "cada carregamento da página" e não diz se uma navegação interna conta como carregamento. Opções:
-    1. Guardar o identificador em módulo, a alternativa descartada na tabela. A sessão sobrevive à navegação interna e só uma carga completa (F5, URL nova) abre outra. Muda a decisão "Uma sessão por carregamento" e o item `UI-SESSION-03` do contrato precisa cobrir a volta do painel.
-    2. Manter a decisão e aceitar o consumo, avisando no painel que voltar ao chat abre uma conversa nova.
-    3. Não contar sessão para quem tem sessão de admin válida. Muda a regra do PRD §6 F03 e passa pela regeneração do PRD.
+  - O PRD §6 F03 diz: "Cada carregamento da página do chat (abrir, recarregar com F5, voltar depois) chama `POST /api/chat/session`". "Voltar depois" é ambíguo: pode ser voltar ao site mais tarde ou voltar pela navegação interna. Opções:
+    1. Guardar o identificador em módulo, a alternativa descartada na tabela. A sessão sobrevive à navegação interna e só uma carga completa (F5, URL nova) abre outra. Muda a decisão "Uma sessão por carregamento", e o contrato precisa de um item E2E novo que cubra a volta do painel, ao lado de `E2E-SESSION-01` a `03`. O `UI-SESSION-03` só cobre a dupla execução do `StrictMode`.
+    2. Manter a decisão e aceitar o consumo, avisando no painel que voltar ao chat abre uma conversa nova. A carga inicial usa a 1ª sessão, a 1ª volta usa a 2ª e última do ciclo, e a 2ª volta bloqueia o IP. Então o aviso precisa aparecer antes da 1ª volta.
+    3. Não contar sessão para quem tem sessão de admin válida. Muda a regra do PRD §6 F03 e passa pela regeneração do PRD. Risco: o login da demo é aberto. O formulário já traz `admin@demo.test` e o código vem na resposta (`codigo_demo`), então qualquer visitante teria uma sessão de admin em dois cliques e escaparia do limite de sessões por IP e do bloqueio, deixando a cota da OpenAI sem teto por IP. Só valeria com o login da demo restrito.
 
 ### Baseline probes
 
