@@ -2,7 +2,7 @@
 
 **Prerequisites:**
 - Python 3.11 com `backend/requirements.txt` (nenhuma dependência nova no backend: `sqlalchemy`, `asyncpg`, `alembic`, `slowapi` e `uvicorn` já estão fixados).
-- Node 20 com as dependências atuais do frontend (nenhuma dependência nova).
+- Node 24 (a versão do CI e da imagem do frontend desde a PR #41) com as dependências atuais do frontend (nenhuma dependência nova).
 - Postgres 16 com pgvector (imagem `pgvector/pgvector:pg16`) para as migrations e para os testes de integração (`TEST_DATABASE_URL`).
 - Variáveis novas do backend: `IP_HASH_SECRET` (obrigatória com `DEMO_MODE=1`), `DEMO_SESSIONS_PER_IP`, `DEMO_QUESTIONS_PER_SESSION`, `DEMO_QUESTIONS_PER_MINUTE`, `DEMO_CYCLE_DAYS`, `DEMO_BLOCK_DAYS` e `DEMO_CONTACT_EMAIL`, com os padrões do PRD.
 - Frontend: `NEXT_PUBLIC_DEMO=1` liga o fluxo de sessão (flag existente).
