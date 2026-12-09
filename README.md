@@ -39,7 +39,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 - **Arquitetura em camadas com injeção de dependência.** `api → services → repositories → models`, e nenhuma camada pula a de baixo. Os services são testados com fakes, sem precisar de um Postgres rodando.
 - **Login sem senha e com proteção contra força bruta.** Código OTP de 6 dígitos e sessão em JWT num cookie `httpOnly` / `secure` / `samesite=strict`. Há limites separados para pedir código (3 a cada 15 min) e para tentar validá-lo (5 a cada 15 min).
 - **Demo serverless sem estado.** Na Vercel não há memória compartilhada entre invocações nem servidor de e-mail. No modo demonstração, o código OTP é derivado por HMAC-SHA256 do segredo, do e-mail e de uma janela de 5 minutos, então qualquer instância valida um código gerado por outra.
-- **Testes em três níveis.** 398 testes no backend (pytest), 47 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
+- **Testes em três níveis.** 581 testes no backend (pytest, 38 deles contra Postgres real), 81 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real, mais 5 E2E do modo demonstração. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
 
 ## Stack
 
@@ -212,12 +212,12 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 ```bash
 # Backend
 cd backend
-pytest tests/ -v            # 398 testes
+pytest tests/ -v            # 581 testes; sem TEST_DATABASE_URL, os 38 que usam Postgres real são pulados
 ruff check . && mypy app/
 
 # Frontend
 cd frontend
-npm run test                # 47 testes
+npm run test                # 81 testes
 npm run lint && npx tsc --noEmit
 
 # E2E (precisa da stack de pé: docker compose up --build)
