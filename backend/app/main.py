@@ -9,10 +9,21 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api import auth, chat, faq, metrics
-from app.config import get_settings
+from app.config import DemoConfigError, get_settings, validate_demo_settings
+from app.logging_privacy import install_access_log_redaction
 from app.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
+
+# Na importação, e não no lifespan: a importação falha em qualquer runtime (uvicorn, Vercel, TestClient), e o lifespan
+# pode não rodar no runtime Python da Vercel (spec da F03, Seção 3).
+try:
+    validate_demo_settings(get_settings())
+except DemoConfigError as erro:
+    logger.error(str(erro))
+    raise
+if get_settings().demo_mode:
+    install_access_log_redaction()
 
 
 @asynccontextmanager

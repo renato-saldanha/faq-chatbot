@@ -40,3 +40,32 @@ def stub_factory(tmp_path):
     yield criar
     for servidor in servidores:
         servidor.stop()
+
+
+JWT_SECRET_DE_TESTE = "f03-jwt-segredo-de-teste-com-mais-de-32-caracteres"
+IP_HASH_SECRET_DE_TESTE = "f03-segredo-de-teste"
+
+
+@pytest.fixture
+def ligar_modo_demo(monkeypatch: pytest.MonkeyPatch):
+    """Liga o modo demonstração pelas variáveis de ambiente, como no deploy, e zera o cache do `get_settings`.
+
+    Assim a rota, o limitador atual e o serviço enxergam os mesmos valores (contrato, Prerequisites > Configuration).
+    Devolve uma função: `ligar_modo_demo(DEMO_QUESTIONS_PER_MINUTE="100")` troca ou acrescenta variáveis.
+    """
+    from app.config import get_settings
+
+    def ligar(**variaveis: str):
+        padrao = {
+            "DEMO_MODE": "1",
+            "IP_HASH_SECRET": IP_HASH_SECRET_DE_TESTE,
+            "JWT_SECRET_KEY": JWT_SECRET_DE_TESTE,
+            "SIMILARITY_BACKEND": "fuzzy",
+        }
+        for nome, valor in {**padrao, **variaveis}.items():
+            monkeypatch.setenv(nome, valor)
+        get_settings.cache_clear()
+        return get_settings()
+
+    yield ligar
+    get_settings.cache_clear()

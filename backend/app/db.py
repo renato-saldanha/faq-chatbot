@@ -9,7 +9,9 @@ from app.config import get_settings
 
 settings = get_settings()
 
-_engine_kwargs: dict[str, Any] = {"echo": False}
+# hide_parameters: o texto de um erro do SQLAlchemy traz os valores da consulta (aqui, o hash do IP e as perguntas), e
+# ele vai para o log (Regra 4: o log dos limites não leva IP nem hash).
+_engine_kwargs: dict[str, Any] = {"echo": False, "hide_parameters": True}
 if os.environ.get("VERCEL"):
     # Serverless: sem pool entre invocações; o pooler do provedor (pgbouncer) não aceita prepared statements.
     _engine_kwargs["poolclass"] = NullPool
