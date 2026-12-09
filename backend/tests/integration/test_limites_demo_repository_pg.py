@@ -162,6 +162,23 @@ async def test_reservar_pergunta_recusa_sessao_inexistente_ou_encerrada_por_bloq
 
 
 @pytest.mark.asyncio
+async def test_reservar_pergunta_recusa_no_limite_mesmo_com_a_sessao_nao_encerrada(fabrica_de_sessoes: Fabrica) -> None:
+    # Regra 5: o limite vale por si, sem depender de `encerrada_em` (defesa em profundidade contra uma linha inconsistente)
+    async with fabrica_de_sessoes() as db:
+        repo = LimitesDemoRepository(db)
+        sessao_id = await _sessao_com_ciclo(repo)
+        await db.execute(
+            text("UPDATE sessao_chat SET perguntas_respondidas = :n, encerrada_em = NULL WHERE id = :i"),
+            {"n": LIMITE, "i": sessao_id},
+        )
+        await repo.commit()
+
+        assert await repo.reservar_pergunta(sessao_id, LIMITE, "x", T0) is None
+        (total,) = (await db.execute(text("SELECT perguntas_respondidas FROM sessao_chat"))).one()
+        assert total == LIMITE
+
+
+@pytest.mark.asyncio
 async def test_devolver_pergunta_desfaz_a_reserva_e_reabre_a_sessao_que_ela_encerrou(
     fabrica_de_sessoes: Fabrica,
 ) -> None:
