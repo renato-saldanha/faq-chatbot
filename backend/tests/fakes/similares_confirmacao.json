@@ -1,0 +1,17 @@
+[
+  {
+    "texto": "quanto tempo leva pra entregar",
+    "alvo": "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao",
+    "cosseno": 0.62
+  },
+  {
+    "texto": "em quanto tempo o pedido chega",
+    "alvo": "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao",
+    "cosseno": 0.75
+  },
+  {
+    "texto": "o pedido demora a chegar",
+    "alvo": "qual o prazo de entrega o prazo padrao e de 5 a 10 dias uteis dependendo da sua regiao",
+    "cosseno": 0.50
+  }
+]

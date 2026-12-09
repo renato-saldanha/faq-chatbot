@@ -1,0 +1,152 @@
+[
+  {
+    "pergunta": "Esqueci a senha do meu login e agora não consigo entrar no app, como faço pra voltar a ter acesso?",
+    "faq_pergunta_esperada": "Como recupero minha senha?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Quero deixar minha conta mais protegida, pedindo um segundo código além da senha quando eu entrar. Onde configuro isso?",
+    "faq_pergunta_esperada": "Como ativo a verificação em duas etapas?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Minha esposa e eu dividimos o mesmo e-mail, cada um consegue abrir o seu próprio cadastro com ele?",
+    "faq_pergunta_esperada": "Posso ter mais de uma conta com o mesmo e-mail?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "O fogão que eu quero custa uns dois mil reais e não tenho como pagar tudo de uma vez. Dá pra pagar em prestações mensais?",
+    "faq_pergunta_esperada": "Posso parcelar minha compra?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Preciso da NF desse pedido para a contabilidade da minha empresa, vocês mandam?",
+    "faq_pergunta_esperada": "Posso emitir nota fiscal da compra?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Paguei com Pix agora há pouco e o pedido continua como pendente. Em quanto tempo isso atualiza?",
+    "faq_pergunta_esperada": "O pagamento por Pix demora quanto tempo para confirmar?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Tentei abrir a página agora e ela nem carrega, é um problema geral aí do lado de vocês?",
+    "faq_pergunta_esperada": "O site está fora do ar?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Até que horas vocês respondem por aqui? Preciso resolver uma coisa ainda hoje à noite.",
+    "faq_pergunta_esperada": "Qual o horário de atendimento?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Abri uma solicitação na semana passada e não sei se alguém já olhou. Onde vejo o andamento dela?",
+    "faq_pergunta_esperada": "Como acompanho o status do meu chamado?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Onde consigo ver por onde anda a minha encomenda?",
+    "faq_pergunta_esperada": "Como rastreio meu pedido?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Moro numa cidade pequena no interior do Amazonas, será que vocês chegam até aqui?",
+    "faq_pergunta_esperada": "Vocês entregam em todo o Brasil?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Ninguém fica em casa durante o dia pra receber encomenda. Dá pra eu passar num ponto de vocês depois do trabalho e levar o pacote na mão?",
+    "faq_pergunta_esperada": "É possível retirar o pedido em loja física?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Abri a caixa e veio uma camiseta de outra cor e tamanho diferente do que eu escolhi. O que eu faço agora?",
+    "faq_pergunta_esperada": "Recebi um produto errado, o que faço?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Encomendei um liquidificador e, quando abri o pacote aqui em casa, tinha uma cafeteira dentro. Como eu resolvo isso?",
+    "faq_pergunta_esperada": "Quais os valores do plano Premium?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Meu irmão quer que eu assine o Premium junto com ele, mas só topo se a mensalidade for menos de cem reais. Qual é o preço?",
+    "faq_pergunta_esperada": "O plano Premium tem período de teste gratuito?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Se a cobrança do Premium vencer e eu pagar só alguns dias depois, fico sem as vantagens nesse meio tempo?",
+    "faq_pergunta_esperada": "Perco os benefícios se atrasar o pagamento do Premium?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Li que uma loja foi invadida e vazou o número dos cartões dos clientes. Aqui isso poderia acontecer, ou vocês nem chegam a ter o número do meu cartão?",
+    "faq_pergunta_esperada": "Meus dados são compartilhados com terceiros?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Depois que finalizo a compra, o número do meu cartão fica guardado nos servidores de vocês?",
+    "faq_pergunta_esperada": "Vocês armazenam os dados do meu cartão de crédito?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Apareceu na minha caixa de entrada um aviso de que meu pedido foi cancelado, com um botão pedindo meus dados do banco. O endereço do remetente parece esquisito. Devo mandar isso pra alguém aí?",
+    "faq_pergunta_esperada": "Como faço para baixar uma cópia dos meus dados?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Chegou uma mensagem dizendo ser da loja, pedindo que eu clique num link e digite minha senha. Isso é de vocês?",
+    "faq_pergunta_esperada": "Recebi um e-mail suspeito em nome da empresa, o que faço?",
+    "tipo": "parafrase"
+  },
+  {
+    "pergunta": "Onde eu coloco o cupom de desconto que ganhei por e-mail?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "O aplicativo tem modo escuro? Minha vista cansa à noite.",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "O produto que eu queria aparece como esgotado. Dá pra pedir um aviso quando ele voltar ao estoque?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Sou estudante, vocês têm algum preço especial para quem estuda?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Sou criador de conteúdo e queria divulgar a loja ganhando comissão pelas vendas. Existe programa de parceria?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Como deixo uma avaliação com estrelas do produto que comprei?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Tem como guardar produtos numa lista de desejos para comprar depois?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Eu fabrico artesanato e gostaria de vender meus produtos aí na plataforma. Como me torno vendedor?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Os eletrônicos têm garantia estendida? Quanto custa para contratar?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  },
+  {
+    "pergunta": "Onde eu vejo a tabela de medidas dos tênis para saber qual número pedir?",
+    "faq_pergunta_esperada": null,
+    "tipo": "sem_match"
+  }
+]

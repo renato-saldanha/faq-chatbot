@@ -1,0 +1,11 @@
+[
+  { "pergunta": "Quero encerrar meu cadastro, como faço?", "faq_pergunta_esperada": "Como cancelo minha conta?", "tipo": "parafrase" },
+  { "pergunta": "Esqueci minha senha, e agora?", "faq_pergunta_esperada": "Como recupero minha senha?", "tipo": "parafrase" },
+  { "pergunta": "Vocês aceitam boleto?", "faq_pergunta_esperada": "Quais formas de pagamento são aceitas?", "tipo": "parafrase" },
+  { "pergunta": "Quanto tempo demora pra chegar meu produto?", "faq_pergunta_esperada": "Qual o prazo de entrega?", "tipo": "parafrase" },
+  { "pergunta": "Quero falar com uma pessoa de verdade, não um robô", "faq_pergunta_esperada": "Como falo com um atendente humano?", "tipo": "parafrase" },
+  { "pergunta": "Como recupero minha cenha?", "faq_pergunta_esperada": "Como recupero minha senha?", "tipo": "typo" },
+  { "pergunta": "Qual a previsão do tempo amanhã em Marte?", "faq_pergunta_esperada": null, "tipo": "sem_match" },
+  { "pergunta": "Quais formas de pagamento vocês aceitam?", "faq_pergunta_esperada": "Quais formas de pagamento são aceitas?", "tipo": "caso_facil" },
+  { "pergunta": "Vocês vendem carros usados?", "faq_pergunta_esperada": null, "tipo": "sem_match" }
+]

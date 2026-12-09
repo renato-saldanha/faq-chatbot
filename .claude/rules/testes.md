@@ -20,7 +20,7 @@ paths:
 - **Teste de integração** com git, arquivos ou rede usa diretório temporário e nunca toca o repositório real. Rede real só em teste marcado e fora da verificação padrão.
 - **Teste que depende de ferramenta ausente** se adapta ou pula **com motivo explícito**; nunca falha por acidente nem passa em silêncio.
 - Dado de teste é sintético (Regra 23).
-- **OpenAI sempre simulada:** os testes automatizados usam um dublê da API de embeddings, inclusive para a indisponibilidade (429 de limite de gasto, chave vazia); rodadas com a API paga são do dono (fonte: PRD §9 F01).
+- **OpenAI sempre simulada:** os testes automatizados usam um dublê da API de embeddings e do modelo de linguagem da confirmação, inclusive para a indisponibilidade (429 de limite de gasto, chave vazia); rodadas com a API paga são do dono (fonte: PRD §9 F01).
 - **Relógio controlado nos limites:** ciclos, bloqueios e a janela de 60 s são testados avançando o relógio, nunca esperando (fonte: PRD §9 F03).
 - **Concorrência dos limites:** três criações de sessão simultâneas do mesmo IP resultam em exatamente 2 sessões e 1 bloqueio, e quatro perguntas simultâneas em no máximo 3 aceitas (fonte: PRD §9 F03).
 - **Falsos positivos das entradas inválidas:** nenhuma das 21 perguntas do gabarito, das 9 de 04/12 e das 30 do conjunto inédito é classificada como inválida (fonte: PRD §9 F04).
