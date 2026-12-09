@@ -57,7 +57,7 @@
 ## 2. Architecture Impact
 
 **Affected components:**
-- Backend: `backend/app/config.py`, `backend/app/main.py`, `backend/app/api/chat.py`, `backend/app/models/`, `backend/app/repositories/limites_demo_repository.py`, `backend/app/services/limites_demo_service.py`, `backend/app/services/clock.py`, `backend/app/services/client_ip.py`, `backend/app/services/mensagens_demo.py`, `backend/app/services/classificador_entrada.py`, `backend/app/logging_privacy.py`, `backend/alembic/versions/0002_sessoes_e_limites_demo.py`.
+- Backend: `backend/app/config.py`, `backend/app/main.py`, `backend/app/api/chat.py`, `backend/app/models/`, `backend/app/repositories/limites_demo_repository.py`, `backend/app/services/limites_demo_service.py`, `backend/app/services/clock.py`, `backend/app/services/client_ip.py`, `backend/app/services/mensagens_demo.py`, `backend/app/services/classificador_entrada.py`, `backend/app/logging_privacy.py`, `backend/alembic/versions/0004_sessoes_e_limites_demo.py`.
 - Frontend: `frontend/src/components/domain/chat-window.tsx`, `frontend/src/lib/use-demo-session.ts`, `frontend/src/components/domain/chat-blocked-card.tsx`, `frontend/src/components/domain/contact-message.tsx`, `frontend/src/lib/api.ts`, `frontend/src/types/api.ts`, `frontend/src/app/globals.css`.
 - Infra e documentação: `docker-compose.demo.yml`, `frontend/Dockerfile`, `frontend/playwright.config.ts`, `frontend/playwright.demo.config.ts`, `.github/workflows/ci.yml`, `.env.example`, `README.md`.
 
@@ -125,7 +125,7 @@ Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a
 19. **Teste de navegador do modo demonstração fora do CI:** `frontend/e2e/demo/` roda com `playwright.demo.config.ts` contra a stack `docker-compose.demo.yml`. O `playwright.config.ts` padrão ignora `demo/`, então o job `e2e` atual não muda (Technical decisions with a clear recommendation).
 20. **Superfícies do contrato:** Service (consumidores F04 e F06 nomeados na Seção 8 do PRD), HTTP API, CLI (subida do backend), UI, E2E e a extensão Deploy (código `DEP` nos IDs, verificação manual depois do deploy) para o critério da demo publicada (Contract surface set ambiguous → todas as superfícies com sinal no PRD).
 21. **Quality gates incluídos automaticamente** (Quality gates clarification → detected gates), detectados em `.github/workflows/ci.yml`, `backend/pyproject.toml`, `backend/requirements.txt` e `frontend/package.json`: `ruff check .`, `ruff format --check .`, `mypy .`, `pytest -v` (backend); `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build` (frontend); `npx playwright test` com a stack padrão (e2e). Não existe script que agregue os gates.
-22. **Migration `0002`** (`down_revision = "0001"`). Se outra feature da mesma onda criar uma `0002` antes, a cadeia é refeita no merge (Multiple conflicting patterns → mais recente).
+22. **Migration `0004`** (`down_revision = "0003"`): quando a F03 foi implementada, a cadeia já ia até a `0003`. Se outra feature da mesma onda criar uma `0004` antes, a cadeia é refeita no merge (Multiple conflicting patterns → mais recente).
 
 **Riscos registrados:**
 - **Cabeçalho `X-Forwarded-For` na Vercel (verificado em 04/12/2026 numa rede; DEP-NETWORKS-01 confere duas redes no deploy):** o PRD fixa o primeiro endereço do `X-Forwarded-For`. A documentação da Vercel não resolvia se o rewrite do Next entrega ao backend o IP do visitante ou um IP da própria infraestrutura:
@@ -597,7 +597,7 @@ for cabecalhos, rotulo in ((None, "sem cabeçalhos extras"), (forjado, "com cabe
 
 | Migration File | Tables Affected | Operation | Notes |
 |----------------|-----------------|-----------|-------|
-| `backend/alembic/versions/0002_sessoes_e_limites_demo.py` | `ciclo_sessao`, `sessao_chat`, `bloqueio_ip`, `mensagem_ip` | CREATE | Revisão `0002`, `down_revision = "0001"`; `downgrade` remove as 4 tabelas |
+| `backend/alembic/versions/0004_sessoes_e_limites_demo.py` | `ciclo_sessao`, `sessao_chat`, `bloqueio_ip`, `mensagem_ip` | CREATE | Revisão `0004`, `down_revision = "0003"` (as migrations `0002` e `0003` de F01 e F02 já existiam); `downgrade` remove as 4 tabelas |
 
 **Infra e documentação:**
 

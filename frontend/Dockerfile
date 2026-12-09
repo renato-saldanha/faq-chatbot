@@ -9,6 +9,9 @@ FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# O Next grava as variáveis NEXT_PUBLIC_* no bundle durante o build, então o modo demonstração se liga aqui.
+ARG NEXT_PUBLIC_DEMO=""
+ENV NEXT_PUBLIC_DEMO=$NEXT_PUBLIC_DEMO
 RUN npm run build
 
 FROM base AS runner
