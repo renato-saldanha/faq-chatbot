@@ -1,12 +1,13 @@
 import random
 import string
 import traceback
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from app import config
-from app.config import ConfiguracaoInseguraError, Settings
+from app.config import ConfiguracaoInseguraError, DemoConfigError, Settings, validate_demo_settings
 
 # Valores da regra, escritos aqui e não importados do código: o padrão versionado e o mínimo de 32 caracteres
 # (limites-criticos.md §Limites críticos).
@@ -182,3 +183,123 @@ class TestErroDeValidacaoDaConfiguracao:
         for nome, valor in sensiveis.items():
             assert valor not in texto, nome
         assert "porta-que-nao-e-numero" not in texto
+
+
+# Os padrões e as mensagens da F03, escritos aqui e não importados do código (spec da F03, Seção 7).
+_JWT_DEMO = "f03-jwt-segredo-de-teste-com-mais-de-32-caracteres"
+_MENSAGEM_SEM_SEGREDO = "IP_HASH_SECRET é obrigatório com DEMO_MODE=1"
+
+
+def _settings(**campos: Any) -> Settings:
+    """Settings sem ler o .env do diretório. O mypy não enxerga o `_env_file` do BaseSettings."""
+    return Settings(_env_file=None, **campos)  # type: ignore[call-arg]
+
+
+class TestConfiguracaoDoModoDemonstracao:
+    def test_padroes_dos_limites_demo(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for nome in (
+            "DEMO_SESSIONS_PER_IP",
+            "DEMO_QUESTIONS_PER_SESSION",
+            "DEMO_QUESTIONS_PER_MINUTE",
+            "DEMO_CYCLE_DAYS",
+            "DEMO_BLOCK_DAYS",
+            "DEMO_CONTACT_EMAIL",
+            "IP_HASH_SECRET",
+        ):
+            monkeypatch.delenv(nome, raising=False)
+
+        settings = _settings()
+
+        assert settings.demo_sessions_per_ip == 2
+        assert settings.demo_questions_per_session == 10
+        assert settings.demo_questions_per_minute == 3
+        assert settings.demo_cycle_days == 7
+        assert settings.demo_block_days == 7
+        assert settings.demo_contact_email == "ranalisesaldanha@gmail.com"
+        assert settings.ip_hash_secret == ""
+
+    def test_limites_vem_das_variaveis_de_ambiente(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DEMO_SESSIONS_PER_IP", "5")
+        monkeypatch.setenv("DEMO_QUESTIONS_PER_SESSION", "20")
+        monkeypatch.setenv("DEMO_QUESTIONS_PER_MINUTE", "4")
+        monkeypatch.setenv("DEMO_CYCLE_DAYS", "3")
+        monkeypatch.setenv("DEMO_BLOCK_DAYS", "9")
+        monkeypatch.setenv("DEMO_CONTACT_EMAIL", "contato.teste@exemplo.test")
+        monkeypatch.setenv("IP_HASH_SECRET", "segredo-sintetico")
+
+        settings = _settings()
+
+        assert (settings.demo_sessions_per_ip, settings.demo_questions_per_session) == (5, 20)
+        assert (settings.demo_questions_per_minute, settings.demo_cycle_days, settings.demo_block_days) == (4, 3, 9)
+        assert settings.demo_contact_email == "contato.teste@exemplo.test"
+        assert settings.ip_hash_secret == "segredo-sintetico"
+
+    @pytest.mark.parametrize(
+        "campo",
+        [
+            "demo_sessions_per_ip",
+            "demo_questions_per_session",
+            "demo_questions_per_minute",
+            "demo_cycle_days",
+            "demo_block_days",
+        ],
+    )
+    @pytest.mark.parametrize("valor", [0, -1, -30])
+    def test_limite_abaixo_de_1_e_recusado(self, campo: str, valor: int) -> None:
+        # limite 0 bloquearia todos os visitantes; negativo não tem sentido (spec da F03, Seção 4, config.py)
+        with pytest.raises(ValidationError):
+            _settings(**{campo: valor})
+
+    def test_demo_sem_ip_hash_secret_levanta_erro(self) -> None:
+        settings = Settings(demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret="")
+
+        with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_SEGREDO):
+            validate_demo_settings(settings)
+
+    def test_demo_com_segredo_so_de_espacos_levanta_erro(self) -> None:
+        # classe: todo segredo que fica vazio depois de tirar as pontas (Assumption 15), com semente fixa
+        gerador = random.Random(_SEMENTE)
+        casos = [" ", "   ", "\t", "\n", "\r\n", " \t \n "]
+        casos += ["".join(gerador.choice(" \t\n\r") for _ in range(gerador.randint(1, 40))) for _ in range(50)]
+        for segredo in casos:
+            settings = Settings(demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret=segredo)
+            with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_SEGREDO):
+                validate_demo_settings(settings)
+
+    def test_demo_aceita_segredo_com_conteudo(self) -> None:
+        gerador = random.Random(_SEMENTE)
+        for segredo in ("f03-segredo-de-teste", " x ", _segredo(64, gerador), "a"):
+            settings = Settings(demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret=segredo)
+
+            validate_demo_settings(settings)
+
+    def test_sem_demo_mode_nao_exige_segredo(self) -> None:
+        for segredo in ("", "   "):
+            validate_demo_settings(Settings(demo_mode=False, ip_hash_secret=segredo))
+
+    def test_ausente_do_ambiente_vale_como_vazio(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DEMO_MODE", "1")
+        monkeypatch.setenv("JWT_SECRET_KEY", _JWT_DEMO)
+        monkeypatch.delenv("IP_HASH_SECRET", raising=False)
+
+        with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_SEGREDO):
+            validate_demo_settings(_settings())
+
+    def test_erro_nao_leva_nenhum_valor_da_configuracao(self) -> None:
+        # destino: o traceback que a plataforma registra quando o backend não sobe (Regra 22). Mensagem fixa.
+        sensiveis = _valores_sensiveis(random.Random(_SEMENTE + 2))
+        settings = Settings(
+            demo_mode=True,
+            jwt_secret_key=_JWT_DEMO,
+            ip_hash_secret="  ",
+            database_url=sensiveis["DATABASE_URL"],
+            openai_api_key=sensiveis["OPENAI_API_KEY"],
+        )
+
+        with pytest.raises(DemoConfigError) as erro:
+            validate_demo_settings(settings)
+
+        texto = _texto_completo(erro.value)
+        for valor in (_JWT_DEMO, sensiveis["DATABASE_URL"], sensiveis["OPENAI_API_KEY"]):
+            assert valor not in texto
+        assert not isinstance(erro.value, ValueError)
