@@ -53,6 +53,7 @@ Você é o revisor de segurança deste projeto. Revisa **somente leitura**: não
 
 ### Segredos operacionais
 - `DEMO_BYPASS_TOKEN` e `CRON_SECRET` comparados em tempo constante, fora do frontend e de `NEXT_PUBLIC_*` (Regras 8, 9).
+- Com `DEMO_MODE=1`, o backend não sobe com `JWT_SECRET_KEY` padrão ou curto (`limites-criticos.md` §Limites críticos), e a falha não leva valores lidos do ambiente (Regra 22).
 
 ## Como julgar
 

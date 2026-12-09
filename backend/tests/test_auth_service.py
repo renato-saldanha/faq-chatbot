@@ -133,7 +133,9 @@ def test_demo_otp_store_aceita_janela_anterior_e_rejeita_antiga(monkeypatch):
 async def test_request_otp_modo_demo_devolve_codigo_valido():
     from app.auth.otp_store import DemoOtpStore
 
-    settings = Settings(admin_email="admin@demo.test", demo_mode=True)
+    settings = Settings(
+        admin_email="admin@demo.test", demo_mode=True, jwt_secret_key="segredo-sintetico-de-teste-" + "x" * 16
+    )
     service = AuthService(DemoOtpStore("segredo"), settings)
 
     code = await service.request_otp("admin@demo.test")
