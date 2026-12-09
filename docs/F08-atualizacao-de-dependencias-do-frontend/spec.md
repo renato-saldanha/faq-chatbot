@@ -20,6 +20,10 @@
 
 **Excluded / Deferred:**
 - Upgrade do `vitest` para a major 5, junto com `vite` e `@vitejs/plugin-react`, que eliminaria os alertas restantes da auditoria completa. O PRD limita a F08 a `next`, `eslint-config-next`, `zod` e lockfile.
+  - Atualização em 08/12/2026: feito depois da F08, na PR #41. O `vitest` foi para a 5.1.2, com `vite` 8.4.2 e `@vitejs/plugin-react` 5.2.0, e a auditoria completa ficou sem alertas.
+    - O `vitest` 5 exige Node 22.12 ou mais novo, então o CI e a imagem do frontend passaram para Node 24.
+    - A imagem passou a instalar com `npm ci` a partir do lockfile. O `npm install` sem lockfile, no npm 10 do Node 20, quebrava com o conjunto novo.
+    - Fica um aviso do `vite` 8: ele carrega o `vitest.config.ts`, que é ESM, como CJS. O aviso só informa. Renomear o arquivo para `.mts` tiraria o arquivo da checagem de tipos e mexeria no contrato da F03. Resolver quando chegar a atualização para o `vite` 9 ou quando o aviso virar erro.
 - Upgrade do `next` para a `16.5.0` (a `latest` no registro em 04/12): o PRD fixa a `16.4.6`.
 - Mudanças no `frontend/Dockerfile`, no `.github/workflows/ci.yml` ou em qualquer arquivo de `frontend/src`, `frontend/e2e` e da configuração do frontend.
 - Qualquer mudança de aparência ou de comportamento da demo.
@@ -95,7 +99,7 @@ Cada item abaixo é uma decisão que o PRD não fixou ou uma divergência aprova
 8. **Verificação dos jobs do CI pelo `gh`** (Partial PRD specifications). O workflow `CI` roda em `push` para o `master` e em `pull_request`. Na branch da mudança, ele só roda com um PR aberto. `CLI-GATES-02` filtra a execução pelo commit atual (`gh run list --commit`) e só pode ser exercitado depois do push e da abertura do PR.
 9. **Aviso de segurança do `next build`** (Technical decisions with a clear recommendation). Com a 16.4.3, o `next build` consulta os alertas do registro do npm. Na cópia de probe, a primeira execução parou com `Error [SecurityFatalError]: Your version of Next.js is affected by a known security vulnerability.` (exit 1), e a segunda terminou com o aviso. Com a 16.4.6, não há aviso. `CLI-GATES-01` registra essa ausência.
 10. **Risco: base de alertas viva.** `npm audit` e o aviso do `next build` dependem da base de alertas do registro do npm no momento da execução. Os resultados acima são de 04/12/2026. Um alerta publicado depois para uma dependência de produção, ou para o próprio `next` 16.4.6, torna `CLI-AUDIT-01`, `CLI-AUDIT-02` ou `CLI-GATES-01` falsos sem mudança no código.
-11. **Risco: versões do Node.** Os probes rodaram com Node 24.11.1 e npm 11.6.2; o CI usa Node 20. O lockfile regenerado é lockfileVersion 3, lido sem problema pelo npm 10 do Node 20.
+11. **Risco: versões do Node.** Os probes rodaram com Node 24.11.1 e npm 11.6.2; o CI usa Node 20. O lockfile regenerado é lockfileVersion 3, lido sem problema pelo npm 10 do Node 20. Atualização em 08/12/2026: desde a PR #41, o CI e a imagem do frontend usam Node 24.
 12. **Itens sem probe com a mudança** (Baseline probe `unprobed`). O job `e2e` e `E2E-COMPORTAMENTO-01` exigem `docker compose` com portas fixas (5432, 8000, 3000), proibido no ambiente em que este documento foi gerado. O job `e2e` passou no último CI do `master` (commit `f92247c`). O job `backend` não é afetado: a F08 não altera nada em `backend/`, e ele também passou no mesmo CI.
 13. **Base do E2E** (Persistent-state seeding convention). A `base-seed` do contrato vem do entrypoint do backend (`alembic upgrade head` e `python -m scripts.seed_faq`), como no job `e2e` atual. Nenhum dado novo é necessário.
 

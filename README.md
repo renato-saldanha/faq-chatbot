@@ -48,7 +48,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 | Backend | Python 3.11, FastAPI, SQLAlchemy 2.0 assíncrono (asyncpg), Alembic, Pydantic v2, slowapi |
 | Similaridade | rapidfuzz, OpenAI `text-embedding-3-small`, pgvector |
 | Banco | PostgreSQL 16 com a extensão pgvector |
-| Frontend | Next.js 16 (App Router), React 19, TypeScript, TanStack Query, Zustand, Recharts, Zod |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, TanStack Query, Zustand, Recharts |
 | Testes | pytest, Vitest, Testing Library, Playwright |
 | Infra | Docker Compose, GitHub Actions, Vercel e Neon |
 
