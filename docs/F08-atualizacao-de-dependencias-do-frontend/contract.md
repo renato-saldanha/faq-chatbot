@@ -7,7 +7,7 @@
 Estas condições descrevem o ambiente em que os itens deste contrato são exercitados. Produzi-las faz parte da entrega da feature, junto com a implementação: um contrato cujas pré-condições ainda não estão satisfeitas não está falhando, ainda está sendo construído. Depois da entrega, qualquer condição ausente interrompe a execução dos itens até ser restaurada.
 
 **Runtime services:**
-- Node.js 20 (a versão do CI) ou mais novo, com npm 9 ou mais novo, capaz de ler o `frontend/package-lock.json` em lockfileVersion 3, para os itens `## CLI`.
+- Node.js 20 (a versão do CI na F08; desde a PR #41, o CI usa Node 24) ou mais novo, com npm 9 ou mais novo, capaz de ler o `frontend/package-lock.json` em lockfileVersion 3, para os itens `## CLI`.
 - Dependências do frontend instaladas com `npm --prefix frontend ci` a partir do `frontend/package-lock.json` da mudança, para CLI-VERSOES-02 e CLI-GATES-01.
 - Git e a CLI `gh` autenticada com leitura do repositório no GitHub, executados num clone do repositório cujo branch atual é o da mudança, para CLI-GATES-02.
 - A stack padrão do Docker Compose (`docker compose up --build`, a partir de `docker-compose.yml`), construída com os arquivos da mudança, com o backend em `http://localhost:8000` e o frontend em `http://localhost:3000`, para E2E-COMPORTAMENTO-01.

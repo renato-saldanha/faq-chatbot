@@ -1,7 +1,7 @@
 # Implementation Plan: Atualização de dependências do frontend
 
 **Prerequisites:**
-- Node 20 (a versão do CI) ou mais novo, com npm 9 ou mais novo, para manter o `frontend/package-lock.json` em lockfileVersion 3.
+- Node 20 (a versão do CI na F08; desde a PR #41, o CI usa Node 24) ou mais novo, com npm 9 ou mais novo, para manter o `frontend/package-lock.json` em lockfileVersion 3.
 - Acesso ao registro público do npm (`registry.npmjs.org`) para instalar `next@16.4.6` e `eslint-config-next@16.4.6` e rodar `npm audit`.
 - CLI `gh` autenticada no repositório, para abrir o PR e conferir os jobs do CI na branch da mudança.
 - Docker com Docker Compose, opcional, para rodar o e2e localmente antes do CI (o `.env` da raiz igual ao `.env.example`, como no job `e2e`).

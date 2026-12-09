@@ -8,7 +8,7 @@ Referência: `PRD.md`. Cada parte é entregável e testável isoladamente antes 
 - `backend/config.py` via pydantic-settings: `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `SIMILARITY_BACKEND` (`fuzzy` | `embedding` | `hybrid`), `SIMILARITY_THRESHOLD`, `ADMIN_EMAIL`, `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASSWORD`, `JWT_SECRET_KEY`.
 - `.env.example` com todas as variáveis, sem valores reais.
 - Entrypoint do container `backend` roda `alembic upgrade head` seguido do seed idempotente (`scripts/seed_faq.py` — só popula se `faq_item` estiver vazia) antes de subir o `uvicorn`, para `docker compose up` deixar a aplicação usável sem passo manual (script real só existe a partir das Partes 1/2, mas o entrypoint já é escrito aqui para não virar retrabalho depois).
-- Portabilidade Windows/Mac/Ubuntu: imagens base multi-arquitetura (`python:3.11-slim`, `node:20-alpine`, `postgres:16`), sem paths absolutos do host nos volumes (`./backend:/app`), `.gitattributes` forçando `eol=lf` em `*.sh`/`Dockerfile`/scripts de entrypoint para não quebrar shebang por CRLF vindo do Windows.
+- Portabilidade Windows/Mac/Ubuntu: imagens base multi-arquitetura (`python:3.11-slim`, `node:20-alpine`, `postgres:16`; desde a PR #41, o frontend usa `node:24-alpine`), sem paths absolutos do host nos volumes (`./backend:/app`), `.gitattributes` forçando `eol=lf` em `*.sh`/`Dockerfile`/scripts de entrypoint para não quebrar shebang por CRLF vindo do Windows.
 - Critério de saída: `docker compose up` sobe os 3 serviços, backend responde em `/health`, frontend carrega página em branco — validado localmente (Windows) e a validação cruzada em outro SO fica registrada no README como instrução, já que não há máquina Mac/Ubuntu disponível para testar diretamente neste ambiente.
 
 ## Parte 1 — Modelo de dados e base de conhecimento (backend)
@@ -74,7 +74,7 @@ Referência: `PRD.md`. Cada parte é entregável e testável isoladamente antes 
 
 ## Parte 10 — Polimento, erros e performance
 - Tratamento de erro consistente (backend: exception handlers FastAPI → JSON padronizado; frontend: toasts/estados de erro em todas as queries/mutations via `sonner`).
-- Validação de input (Pydantic no backend, Zod no frontend — já nas dependências).
+- Validação de input (Pydantic no backend, Zod no frontend — já nas dependências; o Zod saiu das dependências na PR #38).
 - Paginação ou limite razoável nas listagens (FAQ admin, perguntas sem resposta) — volume aqui é pequeno, mas mostra boas práticas.
 - Responsividade (checklist manual em mobile/desktop).
 - Revisão de UX conforme `frontend-design`/`dataviz` skills antes de finalizar telas visuais.
