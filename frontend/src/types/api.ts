@@ -15,6 +15,8 @@ export interface FaqItem {
 
 export interface ChatAskRequest {
   pergunta: string;
+  /** Só no modo demonstração (NEXT_PUBLIC_DEMO=1): a sessão aberta no carregamento da página. */
+  sessao_id?: string;
 }
 
 export interface ChatAskResponse {
@@ -23,6 +25,23 @@ export interface ChatAskResponse {
   categoria: string | null;
   sem_resposta: boolean;
   score: number | null;
+  // Campos do modo demonstração (ausentes no modo normal).
+  perguntas_restantes?: number;
+  sessao_encerrada?: boolean;
+  aviso_encerramento?: string | null;
+  contato?: string | null;
+}
+
+export interface ChatSessionResponse {
+  sessao_id: string;
+  perguntas_restantes: number;
+}
+
+/** Corpo do 403 de `/api/chat/session` e `/api/chat/ask`: sem prazo nem data (Regra 6). */
+export interface ChatBlockedResponse {
+  bloqueado: boolean;
+  mensagem: string;
+  contato: string;
 }
 
 export interface OtpRequestResponse {
