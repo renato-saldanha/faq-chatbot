@@ -120,6 +120,8 @@ Para rodar a avaliação contra o algoritmo ativo:
 docker compose exec backend python -m scripts.eval_similarity
 ```
 
+Cada caso mostra, na coluna "Posição", onde o item esperado ficou entre os 5 de maior score do algoritmo ativo, sem limiar nem confirmação (`posição 1` a `posição 5`, `fora dos 5`, ou `-` nos casos sem item esperado). A linha `Hit@1: <a>/<n> · Hit@5: <b>/<n>`, depois da latência média, conta, entre os casos com item esperado, os que o têm em 1º lugar e entre os 5 primeiros. Um caso errado com o item certo em 2º conta no Hit@5 e não no Hit@1, o que separa "o ranking está certo e o limiar cortou" de "o ranking está errado".
+
 A saída bruta de cada rodada está em [docs/similarity_eval_output.txt](docs/similarity_eval_output.txt).
 
 > A demo pública usa `fuzzy`, para não depender de chave de API nem gerar custo. Paráfrases funcionam melhor rodando localmente com `SIMILARITY_BACKEND=embedding`.
@@ -159,7 +161,10 @@ Todas estão em [.env.example](.env.example).
 | `DATABASE_URL` | Conexão assíncrona com o Postgres (já aponta para o serviço do Compose) |
 | `SIMILARITY_BACKEND` | `fuzzy`, `embedding` ou `hybrid` |
 | `SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) para aceitar uma correspondência. Padrão `0.55`, calibrado para o `embedding`. Com `fuzzy`, use `0.65` |
-| `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small` |
+| `FALLBACK_SIMILARITY_THRESHOLD` | Score mínimo (0 a 1) do `fuzzy` quando ele atua como fallback de `embedding` ou `hybrid` (OpenAI indisponível ou chave vazia). Padrão `0.72`. O `fuzzy` puro continua usando `SIMILARITY_THRESHOLD` |
+| `DIRECT_ANSWER_THRESHOLD` | Score (0 a 1) a partir do qual o chat responde sem confirmação. Padrão `0.70`. Com `embedding` ou `hybrid`, um score entre `SIMILARITY_THRESHOLD` e ele só vira resposta se o modelo de `VERIFICATION_MODEL` confirmar que a resposta do item cobre a pergunta; sem a confirmação, o chat responde "não encontrei" |
+| `VERIFICATION_MODEL` | Modelo da confirmação na faixa intermediária. Padrão `gpt-4.1-mini` |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | Necessárias para `embedding` e `hybrid`. Modelo: `text-embedding-3-small`. A chave precisa de acesso a ele e ao modelo de `VERIFICATION_MODEL` |
 | `ADMIN_EMAIL` | Único e-mail autorizado a entrar no painel |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Envio do código OTP. Vazio, o código vai para o log |
 | `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção |
@@ -176,7 +181,7 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 
 - **Backend** (`backend/`): FastAPI como função Python. O `.vercelignore` exclui o `pyproject.toml` para a Vercel instalar a partir do `requirements.txt`.
 - **Frontend** (`frontend/`): Next.js com `rewrites` de `/api/*` para o backend. Navegador e API ficam na mesma origem, então o cookie `httpOnly` funciona sem CORS.
-- **Banco:** integração Neon no projeto do backend. Migrations e seed rodam da máquina local contra o Neon (`alembic upgrade head` e `python -m scripts.seed_faq`). A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
+- **Banco:** integração Neon no projeto do backend. Migrations, seed e pré-geração rodam da máquina local contra o Neon, de `backend/`, nesta ordem: `alembic upgrade head`, `python -m scripts.seed_faq` e `python -m scripts.gerar_embeddings`. O seed cria os 50 itens e as 5 paráfrases de cada um numa base vazia; numa base já populada, ele só acrescenta as paráfrases aos itens iguais aos do seed que ainda não têm nenhuma (`Paráfrases do seed: N acrescentadas.`). A pré-geração evita pagar a geração dos vetores na primeira pergunta: ela gera, em lotes de até 100 textos, o embedding dos itens ativos e das paráfrases deles que ainda não têm e pode ser repetida sem custo (`0 embeddings gerados, 300 já existiam` com o seed). O vetor de cada item vem da pergunta seguida da resposta; a migration `0002` zera os vetores gravados antes, que vinham só da pergunta, então rode a pré-geração depois de `alembic upgrade head`. Sem `OPENAI_API_KEY` ele termina com código 1 e não altera o banco. A URL no formato do Neon (`postgres://...?sslmode=require`) é adaptada automaticamente para o asyncpg.
 
 | Projeto | Variável | Valor |
 |---|---|---|

@@ -1,0 +1,6 @@
+[
+  { "pergunta": "quero criar um perfil no site", "faq_pergunta_esperada": "Como eu cadastro uma conta nova?", "tipo": "parafrase" },
+  { "pergunta": "Quanto tempo leva pra entregar?", "faq_pergunta_esperada": "Qual o prazo de entrega?", "tipo": "parafrase" },
+  { "pergunta": "Esqueci minha senha, e agora?", "faq_pergunta_esperada": "Como recupero minha senha?", "tipo": "parafrase" },
+  { "pergunta": "Vocês vendem carros usados?", "faq_pergunta_esperada": null, "tipo": "sem_match" }
+]

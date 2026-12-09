@@ -12,6 +12,12 @@ class Settings(BaseSettings):
 
     similarity_backend: str = "fuzzy"
     similarity_threshold: float = 0.55
+    # Limiar só do fuzzy quando ele atua como fallback de embedding/hybrid (o fuzzy puro usa similarity_threshold).
+    fallback_similarity_threshold: float = 0.72
+    # A partir deste score o chat responde sem confirmar; entre similarity_threshold e ele, só com o SIM do modelo
+    # de linguagem (PRD §6 F01).
+    direct_answer_threshold: float = 0.70
+    verification_model: str = "gpt-4.1-mini"
 
     openai_api_key: str = ""
     openai_model: str = "text-embedding-3-small"

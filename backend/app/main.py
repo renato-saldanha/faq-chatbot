@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,7 +14,16 @@ from app.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Chatbot de FAQ com Dashboard Analítico")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    if settings.similarity_backend in ("embedding", "hybrid") and not settings.openai_api_key.strip():
+        logger.warning("OPENAI_API_KEY vazia: o chat vai operar no fallback fuzzy")
+    yield
+
+
+app = FastAPI(title="Chatbot de FAQ com Dashboard Analítico", lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
