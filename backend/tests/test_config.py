@@ -54,6 +54,42 @@ def test_cors_origins_aceita_lista_separada_por_virgula():
     assert settings.cors_origins_list == ["https://a.example", "https://b.example"]
 
 
+def test_fallback_similarity_threshold_padrao_e_072(monkeypatch):
+    monkeypatch.delenv("FALLBACK_SIMILARITY_THRESHOLD", raising=False)
+
+    assert Settings(_env_file=None).fallback_similarity_threshold == 0.72
+
+
+def test_fallback_similarity_threshold_vem_da_variavel_de_ambiente(monkeypatch):
+    monkeypatch.setenv("FALLBACK_SIMILARITY_THRESHOLD", "0.65")
+
+    assert Settings(_env_file=None).fallback_similarity_threshold == 0.65
+
+
+def test_direct_answer_threshold_padrao_e_070(monkeypatch):
+    monkeypatch.delenv("DIRECT_ANSWER_THRESHOLD", raising=False)
+
+    assert Settings(_env_file=None).direct_answer_threshold == 0.70
+
+
+def test_direct_answer_threshold_vem_da_variavel_de_ambiente(monkeypatch):
+    monkeypatch.setenv("DIRECT_ANSWER_THRESHOLD", "0.80")
+
+    assert Settings(_env_file=None).direct_answer_threshold == 0.80
+
+
+def test_verification_model_padrao_e_gpt_4_1_mini(monkeypatch):
+    monkeypatch.delenv("VERIFICATION_MODEL", raising=False)
+
+    assert Settings(_env_file=None).verification_model == "gpt-4.1-mini"
+
+
+def test_verification_model_vem_da_variavel_de_ambiente(monkeypatch):
+    monkeypatch.setenv("VERIFICATION_MODEL", "modelo-sintetico")
+
+    assert Settings(_env_file=None).verification_model == "modelo-sintetico"
+
+
 class TestSegredoDoJwtNaDemo:
     """Com DEMO_MODE ligado, a demo é pública: o backend não sobe com o segredo padrão nem com um segredo curto."""
 

@@ -25,3 +25,4 @@ Direção: rota → serviço → repositório → modelo; cada camada só conhec
 - Configuração vem de um único ponto; variável nova entra no mesmo lugar em que as outras são documentadas.
 - Os limites e as sessões do modo demonstração ficam no Postgres, não na memória da instância (Regra 5) (fonte: PRD §6 F03).
 - O gerador de embeddings em lote de F01 é o único ponto que chama a API de embeddings: a busca, o cache (F02) e a restauração (F07) passam por ele (fonte: PRD §6 F01, F02, F07).
+- O componente da confirmação de F01 é o único ponto que chama o modelo de linguagem, e só para a faixa intermediária da busca (fonte: PRD §6 F01).

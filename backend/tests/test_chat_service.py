@@ -16,6 +16,7 @@ class TestChatServiceAsk:
             resposta="Acesse a página de cadastro.",
             categoria="Conta",
             score=0.95,
+            pergunta="Como eu cadastro uma conta nova?",
         )
         interacao_repository = AsyncMock()
         faq_repository = AsyncMock()

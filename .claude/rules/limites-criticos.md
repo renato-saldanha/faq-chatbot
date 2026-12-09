@@ -17,6 +17,8 @@ Constante com limite de domínio é nomeada no topo do módulo (nunca `if x > 50
 | Entradas inválidas por sessão | 3 (`DEMO_INVALID_ATTEMPTS_LIMIT`) | bloqueia o IP com o motivo `entradas_invalidas` e responde 403 / PRD §6 F04 |
 | Lote de embeddings | até 100 textos por chamada | cada lote é gravado assim que retorna / PRD §6 F01 |
 | Limiar da busca | 0,55 (`SIMILARITY_THRESHOLD`); 0,72 no fallback (`FALLBACK_SIMILARITY_THRESHOLD`) | abaixo dele, "não encontrei" / PRD §6 F01 |
+| Resposta direta | 0,70 (`DIRECT_ANSWER_THRESHOLD`) | de 0,55 até ele, o chat só responde com a confirmação do modelo de linguagem / PRD §6 F01 |
+| Paráfrases por item do seed | 5 | cada uma com vetor próprio; o score do item é o maior cosseno / PRD §6 F01 |
 | Latência | primeira consulta com 50 itens pendentes: até 5 s; mediana com embeddings prontos: até 1,5 s | metas medidas na demo e pelo script de F05 / PRD §6 F01 |
 | Gasto da chave da demo | US$ 1 por mês | teto fixo configurado na OpenAI / PRD §6 F01 |
 | Cadastro de item | pergunta de 5 a 300 caracteres; resposta de 1 a 2.000 | 422 com a mensagem do campo / PRD §6 F07 |

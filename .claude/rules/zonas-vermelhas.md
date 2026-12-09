@@ -9,7 +9,7 @@ Mexer em qualquer item abaixo exige: (1) dizer **antes** que é zona vermelha e 
 
 | Zona | Onde fica | Risco |
 |---|---|---|
-| Busca e fallback (limiar, lote de embeddings, fallback `fuzzy`) | `backend/app/services/similarity_service.py` | o avaliador recebe a resposta de outro item; Regras 1, 2 |
+| Busca e fallback (limiar, lote de embeddings, paráfrases, confirmação na faixa intermediária, fallback `fuzzy`) | `backend/app/services/similarity_service.py` e o componente da confirmação de F01 | o avaliador recebe a resposta de outro item; Regras 1, 2 |
 | Privacidade do IP (hash, logs, cabeçalho de origem) | sessões e limites de F03, em `backend/app/` | IP em texto puro gravado ou registrado em log; Regra 4 |
 | Limites por IP e bloqueio | sessões e limites de F03 (hoje, `backend/app/rate_limit.py`) | custo da OpenAI sem teto, ou visitante bloqueado sem motivo; Regras 5, 6 |
 | Entradas inválidas | classificação de F04, em `backend/app/` | chamada paga à OpenAI para lixo, ou pergunta legítima barrada; Regra 7 |

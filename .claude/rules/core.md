@@ -11,7 +11,7 @@ Fonte da verdade: `docs/prd-demo/PRD.md`, com o progresso em `docs/prd-demo/prd_
 
 ## Arquitetura
 
-- Chat público: `POST /api/chat/ask` → serviço de chat → busca por similaridade (`fuzzy`, `embedding` ou `hybrid`) → item de FAQ. A similaridade do embedding é calculada no Postgres; com a OpenAI indisponível, a busca cai para o `fuzzy` com limiar próprio (PRD §1, §6 F01).
+- Chat público: `POST /api/chat/ask` → serviço de chat → busca por similaridade (`fuzzy`, `embedding` ou `hybrid`) → item de FAQ. A similaridade do embedding é calculada no Postgres, contra o vetor do item e os das paráfrases dele; na faixa intermediária, um modelo de linguagem confirma o item antes da resposta; com a OpenAI indisponível, a busca cai para o `fuzzy` com limiar próprio (PRD §1, §6 F01).
 - No modo demonstração (`DEMO_MODE=1`), cada carregamento da página abre uma sessão (`POST /api/chat/session`), e os limites por IP valem antes da busca (PRD §6 F03).
 - Painel do admin: `/api/faq/*` e `/api/metrics/*`, protegidos pela sessão de admin (OTP por e-mail e JWT em cookie httpOnly) (`docs/ARQUITETURA.md`).
 - Backend em camadas: rota → serviço → repositório → modelo; cada camada só conhece a de baixo (`docs/ARQUITETURA.md`).
@@ -22,7 +22,7 @@ Fonte da verdade: `docs/prd-demo/PRD.md`, com o progresso em `docs/prd-demo/prd_
 - Backend: Python 3.11, FastAPI, SQLAlchemy 2.0 assíncrono (asyncpg), Alembic, Pydantic v2; similaridade com `rapidfuzz` e `openai`.
 - Banco: PostgreSQL 16 com pgvector (Neon na demo).
 - Frontend: Next.js 16 (App Router), TypeScript, TanStack Query, Zustand, Vitest e Playwright.
-- IA: OpenAI `text-embedding-3-small`, vetor de 1.536 dimensões.
+- IA: OpenAI `text-embedding-3-small`, vetor de 1.536 dimensões; `gpt-4.1-mini` na confirmação da faixa intermediária.
 - Deploy: Vercel (dois projetos); Docker Compose para rodar localmente.
 
 ## Estrutura

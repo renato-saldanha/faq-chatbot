@@ -8,12 +8,12 @@
       "priority": 1,
       "wave": 1,
       "dependencies": [],
-      "status": "pending",
-      "cycles": 0,
+      "status": "implemented",
+      "cycles": 3,
       "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-04T18:45:11Z",
+      "report_path": "docs/F01-busca-semantica-na-demo/eval-report-2026-12-05T22-58-27Z.md",
+      "started_at": "2026-12-04T20:58:35Z",
+      "updated_at": "2026-12-07T20:55:00Z",
       "completed_at": null
     },
     "F02": {
