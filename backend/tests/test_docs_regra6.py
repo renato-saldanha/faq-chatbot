@@ -1,4 +1,4 @@
-"""Regra 6: a documentação pública não informa os prazos usados na demo (README, tabela de variáveis, e .env.example)."""
+"""Regra 6: a documentação pública não informa os prazos usados na demo (README e .env.example)."""
 
 import re
 from pathlib import Path

@@ -163,7 +163,7 @@ async def test_reservar_pergunta_recusa_sessao_inexistente_ou_encerrada_por_bloq
 
 @pytest.mark.asyncio
 async def test_reservar_pergunta_recusa_no_limite_mesmo_com_a_sessao_nao_encerrada(fabrica_de_sessoes: Fabrica) -> None:
-    # Regra 5: o limite vale por si, sem depender de `encerrada_em` (defesa em profundidade contra uma linha inconsistente)
+    # Regra 5: o limite vale por si, sem depender de `encerrada_em` (defesa contra uma linha inconsistente)
     async with fabrica_de_sessoes() as db:
         repo = LimitesDemoRepository(db)
         sessao_id = await _sessao_com_ciclo(repo)
