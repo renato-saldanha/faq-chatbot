@@ -2,7 +2,7 @@
 
 Sem TEST_DATABASE_URL, tudo aqui é pulado com o motivo. Com ela, a base de teste é recriada do zero (schema público
 apagado), recebe `alembic upgrade head` e o seed versionado, e as tabelas da F03 são esvaziadas antes de cada teste.
-O host precisa ser local: o teste apaga o schema.
+O host precisa ser local e o nome do banco precisa conter `test`: o teste apaga o schema.
 """
 
 import asyncio
@@ -40,6 +40,18 @@ def _ambiente_do_subprocesso(url: str) -> dict[str, str]:
     return ambiente
 
 
+def motivo_para_recusar_banco_de_teste(url: str) -> str | None:
+    """Por que a URL não serve para os testes que apagam o schema, ou None se serve."""
+    host = urlsplit(url).hostname
+    if host not in HOSTS_LOCAIS:
+        return f"TEST_DATABASE_URL precisa apontar para um banco local (apaga o schema); host atual: {host}"
+    # o banco de desenvolvimento também costuma estar em localhost: só o nome separa um do outro
+    banco = urlsplit(url).path.lstrip("/")
+    if "test" not in banco.lower():
+        return f"TEST_DATABASE_URL precisa de um banco com 'test' no nome (apaga o schema); banco atual: {banco!r}"
+    return None
+
+
 async def _recriar_schema(url: str) -> None:
     engine = create_async_engine(url, poolclass=NullPool)
     async with engine.begin() as conexao:
@@ -54,9 +66,9 @@ def url_banco_de_teste() -> Iterator[str]:
     if not bruta:
         pytest.skip("TEST_DATABASE_URL não definida: testes com Postgres real pulados")
     url = Settings.normalize_database_url(bruta)
-    host = urlsplit(url).hostname
-    if host not in HOSTS_LOCAIS:
-        pytest.fail(f"TEST_DATABASE_URL precisa apontar para um banco local (apaga o schema); host atual: {host}")
+    motivo = motivo_para_recusar_banco_de_teste(url)
+    if motivo is not None:
+        pytest.fail(motivo)
     asyncio.run(_recriar_schema(url))
     ambiente = _ambiente_do_subprocesso(url)
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=RAIZ_DO_BACKEND, env=ambiente, check=True)

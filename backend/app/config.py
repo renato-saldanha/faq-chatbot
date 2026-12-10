@@ -113,9 +113,14 @@ def get_settings() -> Settings:
 
 
 def validate_demo_settings(settings: Settings) -> None:
-    """Recusa subir no modo demonstração sem `IP_HASH_SECRET` (Regra 4: sem a chave não há hash do IP).
+    """Recusa subir no modo demonstração sem `IP_HASH_SECRET` (Regra 4: sem a chave não há hash do IP) ou sem
+    `DEMO_CONTACT_EMAIL` (sem ele, a mensagem de bloqueio terminaria em "escreva para .").
 
-    Chamada na importação de `app/main.py`. Espaços nas pontas não contam: um segredo só de espaços vale como vazio.
+    Chamada na importação de `app/main.py`. Espaços nas pontas não contam: um valor só de espaços vale como vazio.
     """
-    if settings.demo_mode and not settings.ip_hash_secret.strip():
+    if not settings.demo_mode:
+        return
+    if not settings.ip_hash_secret.strip():
         raise DemoConfigError("IP_HASH_SECRET é obrigatório com DEMO_MODE=1")
+    if not settings.demo_contact_email.strip():
+        raise DemoConfigError("DEMO_CONTACT_EMAIL é obrigatório com DEMO_MODE=1")

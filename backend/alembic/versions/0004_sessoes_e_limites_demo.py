@@ -34,7 +34,7 @@ def _check_hash(tabela: str) -> sa.CheckConstraint:
 def upgrade() -> None:
     op.create_table(
         "ciclo_sessao",
-        sa.Column("id", sa.Integer(), sa.Identity(always=False), primary_key=True),
+        sa.Column("id", sa.Integer(), primary_key=True),
         _ip_hash("ciclo_sessao"),
         sa.Column("inicio", sa.DateTime(timezone=True), nullable=False),
         sa.Column("fim", sa.DateTime(timezone=True), nullable=False),
@@ -57,7 +57,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "bloqueio_ip",
-        sa.Column("id", sa.Integer(), sa.Identity(always=False), primary_key=True),
+        sa.Column("id", sa.Integer(), primary_key=True),
         _ip_hash("bloqueio_ip"),
         sa.Column("motivo", sa.String(length=30), nullable=False),
         sa.Column("inicio", sa.DateTime(timezone=True), nullable=False),
@@ -67,7 +67,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "mensagem_ip",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), primary_key=True),
+        sa.Column("id", sa.BigInteger(), primary_key=True),
         _ip_hash("mensagem_ip"),
         sa.Column("enviada_em", sa.DateTime(timezone=True), nullable=False),
         _check_hash("mensagem_ip"),

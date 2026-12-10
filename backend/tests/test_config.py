@@ -303,3 +303,70 @@ class TestConfiguracaoDoModoDemonstracao:
         for valor in (_JWT_DEMO, sensiveis["DATABASE_URL"], sensiveis["OPENAI_API_KEY"]):
             assert valor not in texto
         assert not isinstance(erro.value, ValueError)
+
+
+_MENSAGEM_SEM_CONTATO = "DEMO_CONTACT_EMAIL é obrigatório com DEMO_MODE=1"
+_SEGREDO_DE_IP = "f03-segredo-de-teste"
+
+
+class TestContatoDoModoDemonstracao:
+    """Sem contato, a mensagem de bloqueio terminaria em "escreva para ." (achado 3 da revisão da PR #43)."""
+
+    def test_demo_sem_contato_levanta_erro(self) -> None:
+        # classe: todo contato que fica vazio depois de tirar as pontas, com semente fixa
+        gerador = random.Random(_SEMENTE + 3)
+        casos = ["", " ", "   ", "\t", "\n", "\r\n", " \t \n "]
+        casos += ["".join(gerador.choice(" \t\n\r") for _ in range(gerador.randint(1, 40))) for _ in range(50)]
+        for contato in casos:
+            settings = Settings(
+                demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret=_SEGREDO_DE_IP, demo_contact_email=contato
+            )
+            with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_CONTATO):
+                validate_demo_settings(settings)
+
+    def test_demo_aceita_contato_com_conteudo(self) -> None:
+        for contato in ("contato.teste@exemplo.test", " contato.teste@exemplo.test ", "x"):
+            settings = Settings(
+                demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret=_SEGREDO_DE_IP, demo_contact_email=contato
+            )
+
+            validate_demo_settings(settings)
+
+    def test_sem_demo_mode_nao_exige_contato(self) -> None:
+        for contato in ("", "   "):
+            validate_demo_settings(Settings(demo_mode=False, demo_contact_email=contato))
+
+    def test_contato_vazio_no_ambiente_levanta_erro(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DEMO_MODE", "1")
+        monkeypatch.setenv("JWT_SECRET_KEY", _JWT_DEMO)
+        monkeypatch.setenv("IP_HASH_SECRET", _SEGREDO_DE_IP)
+        monkeypatch.setenv("DEMO_CONTACT_EMAIL", "")
+
+        with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_CONTATO):
+            validate_demo_settings(_settings())
+
+    def test_sem_segredo_e_sem_contato_o_segredo_vem_primeiro(self) -> None:
+        settings = Settings(demo_mode=True, jwt_secret_key=_JWT_DEMO, ip_hash_secret="", demo_contact_email="")
+
+        with pytest.raises(DemoConfigError, match=_MENSAGEM_SEM_SEGREDO):
+            validate_demo_settings(settings)
+
+    def test_erro_do_contato_nao_leva_nenhum_valor_da_configuracao(self) -> None:
+        # destino: o traceback que a plataforma registra quando o backend não sobe (Regra 22). Mensagem fixa.
+        sensiveis = _valores_sensiveis(random.Random(_SEMENTE + 4))
+        segredo_de_ip = _segredo(48, random.Random(_SEMENTE + 5))
+        settings = Settings(
+            demo_mode=True,
+            jwt_secret_key=_JWT_DEMO,
+            ip_hash_secret=segredo_de_ip,
+            demo_contact_email=" ",
+            database_url=sensiveis["DATABASE_URL"],
+            openai_api_key=sensiveis["OPENAI_API_KEY"],
+        )
+
+        with pytest.raises(DemoConfigError) as erro:
+            validate_demo_settings(settings)
+
+        texto = _texto_completo(erro.value)
+        for valor in (_JWT_DEMO, segredo_de_ip, sensiveis["DATABASE_URL"], sensiveis["OPENAI_API_KEY"]):
+            assert valor not in texto

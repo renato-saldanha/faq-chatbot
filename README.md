@@ -39,7 +39,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 - **Arquitetura em camadas com injeção de dependência.** `api → services → repositories → models`, e nenhuma camada pula a de baixo. Os services são testados com fakes, sem precisar de um Postgres rodando.
 - **Login sem senha e com proteção contra força bruta.** Código OTP de 6 dígitos e sessão em JWT num cookie `httpOnly` / `secure` / `samesite=strict`. Há limites separados para pedir código (3 a cada 15 min) e para tentar validá-lo (5 a cada 15 min).
 - **Demo serverless sem estado.** Na Vercel não há memória compartilhada entre invocações nem servidor de e-mail. No modo demonstração, o código OTP é derivado por HMAC-SHA256 do segredo, do e-mail e de uma janela de 5 minutos, então qualquer instância valida um código gerado por outra.
-- **Testes em três níveis.** 581 testes no backend (pytest, 38 deles contra Postgres real), 81 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real, mais 5 E2E do modo demonstração. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
+- **Testes em três níveis.** 593 testes no backend (pytest, 39 deles contra Postgres real), 81 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real, mais 5 E2E do modo demonstração. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
 
 ## Stack
 
@@ -173,7 +173,7 @@ Todas estão em [.env.example](.env.example).
 | `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção: com `DEMO_MODE=1`, o backend não sobe com o valor padrão nem com menos de 32 caracteres, sem contar espaços nas pontas (gere com `openssl rand -hex 32`) |
 | `DEMO_MODE` | `1` liga o modo demonstração: OTP derivado por HMAC e devolvido na resposta, sessões e limites de uso por IP no chat |
 | `IP_HASH_SECRET` | Obrigatória com `DEMO_MODE=1` (o backend não sobe sem ela). Chave do HMAC-SHA256 que identifica o IP; o banco guarda só o hash, nunca o endereço (gere com `openssl rand -hex 32`) |
-| `DEMO_CONTACT_EMAIL` | E-mail que aparece nas mensagens de bloqueio e de fim da demonstração, como link |
+| `DEMO_CONTACT_EMAIL` | E-mail que aparece nas mensagens de bloqueio e de fim da demonstração, como link. Com `DEMO_MODE=1`, vazio (ou só espaços) impede o backend de subir |
 | `DEMO_SESSIONS_PER_IP` | Sessões que cada IP abre por ciclo. Padrão `2` |
 | `DEMO_QUESTIONS_PER_SESSION` | Perguntas que cada sessão aceita. Padrão `10` |
 | `DEMO_QUESTIONS_PER_MINUTE` | Mensagens por IP numa janela deslizante de 60 s. Padrão `3` |
@@ -212,7 +212,7 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 ```bash
 # Backend
 cd backend
-pytest tests/ -v            # 581 testes; sem TEST_DATABASE_URL, os 38 que usam Postgres real são pulados
+pytest tests/ -v            # 593 testes; sem TEST_DATABASE_URL, os 39 que usam Postgres real são pulados (o banco precisa ser local e ter `test` no nome: o teste apaga o schema)
 ruff check . && mypy app/
 
 # Frontend
