@@ -38,10 +38,10 @@
       "dependencies": [],
       "status": "implemented",
       "cycles": 0,
-      "failure_reason": null,
-      "report_path": null,
+      "failure_reason": "blocked (external): DEP-NETWORKS-01 — a demo publicada na Vercel com a feature implantada depende de um deploy do dono",
+      "report_path": "docs/F03-sessoes-e-limites-de-uso-por-ip/eval-report-2026-12-09T23-48-50Z.md",
       "started_at": "2026-12-09T22:32:54Z",
-      "updated_at": "2026-12-09T23:46:25Z",
+      "updated_at": "2026-12-10T00:31:42Z",
       "completed_at": null
     },
     "F04": {
