@@ -717,4 +717,4 @@ Consumidores fora desta feature (PRD Seção 8): F04 (Detecção de entradas inv
 - then:
   - o campo de pergunta fica habilitado
   - nenhum cartão de bloqueio é exibido
-- notes: bloqueia o IP da rede A por `DEMO_BLOCK_DAYS`; se for preciso desbloquear, isso é feito direto no banco (PRD §7).
+- notes: owner-executed; manual acceptance — o dono abre a demo publicada 3 vezes pela rede A (a 3ª mostra o cartão de bloqueio) e depois 1 vez pela rede B, e confere o campo habilitado e nenhum cartão de bloqueio na rede B. Bloqueia o IP da rede A por `DEMO_BLOCK_DAYS`; se for preciso desbloquear, isso é feito direto no banco (PRD §7).

@@ -6,7 +6,7 @@
 - Postgres 16 com pgvector (imagem `pgvector/pgvector:pg16`) para as migrations e para os testes de integração (`TEST_DATABASE_URL`).
 - Variáveis novas do backend: `IP_HASH_SECRET` (obrigatória com `DEMO_MODE=1`), `DEMO_SESSIONS_PER_IP`, `DEMO_QUESTIONS_PER_SESSION`, `DEMO_QUESTIONS_PER_MINUTE`, `DEMO_CYCLE_DAYS`, `DEMO_BLOCK_DAYS` e `DEMO_CONTACT_EMAIL`, com os padrões do PRD.
 - Frontend: `NEXT_PUBLIC_DEMO=1` liga o fluxo de sessão (flag existente).
-- No deploy, fora do produto: a migration nova é aplicada no Neon pela máquina local (`alembic upgrade head`, como já documentado no README), e o dono do projeto define `IP_HASH_SECRET` no projeto `faq-chatbot-api` antes do deploy, senão o backend não sobe.
+- No deploy, fora do produto: a migration nova é aplicada no Neon pela máquina local (`alembic upgrade head`, como já documentado no README), e o dono do projeto define `IP_HASH_SECRET` no projeto `faq-chatbot-api` antes do deploy, senão o backend não sobe. Depois do deploy, o dono confere DEP-NETWORKS-01 (duas redes na demo publicada; item `owner-executed` do contrato).
 
 ### Stage 1: Configuração, identidade e persistência
 
