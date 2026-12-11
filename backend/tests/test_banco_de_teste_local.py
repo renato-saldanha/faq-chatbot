@@ -77,10 +77,26 @@ def test_url_sem_nome_de_banco_e_recusada() -> None:
     assert motivo_para_recusar_banco_de_teste("postgresql+asyncpg://postgres:postgres@localhost:5432/") is not None
 
 
-def test_host_remoto_e_recusado_mesmo_com_test_no_nome() -> None:
-    for host in ("db.exemplo.test", "10.0.0.5", "ep-x-pooler.neon.tech"):
+def test_host_que_nao_e_local_e_recusado_mesmo_com_test_no_nome() -> None:
+    # só as três grafias de HOSTS_LOCAIS passam: variações de localhost também são recusadas (falha fechada)
+    gerador = random.Random(_SEMENTE + 4)
+    hosts = ["db.exemplo.test", "10.0.0.5", "ep-x-pooler.neon.tech", "0.0.0.0", "127.1", "LOCALHOST", "localhost."]
+    hosts += [f"{_letras(gerador)}.{_letras(gerador)}.invalid" for _ in range(20)]
+    for _ in range(20):
+        ip = ".".join(str(gerador.randint(0, 255)) for _ in range(4))
+        if ip != "127.0.0.1":
+            hosts.append(ip)
+    for host in hosts:
         motivo = motivo_para_recusar_banco_de_teste(_url(host, "faq_test"))
         assert motivo is not None, host
+        assert "local" in motivo
+
+
+def test_url_sem_host_e_recusada() -> None:
+    # sem host, o asyncpg usa o PGHOST do ambiente, que pode apontar para outro servidor
+    for url in ("postgresql+asyncpg:///faq_test", "postgresql+asyncpg://postgres:postgres@:5432/faq_test"):
+        motivo = motivo_para_recusar_banco_de_teste(url)
+        assert motivo is not None, url
         assert "local" in motivo
 
 
