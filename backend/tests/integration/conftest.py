@@ -2,20 +2,23 @@
 
 Sem TEST_DATABASE_URL, tudo aqui é pulado com o motivo. Com ela, a base de teste é recriada do zero (schema público
 apagado), recebe `alembic upgrade head` e o seed versionado, e as tabelas da F03 são esvaziadas antes de cada teste.
-O host precisa ser local e o nome do banco precisa conter `test`: o teste apaga o schema.
+O teste apaga o schema: o host precisa ser local, o nome do banco precisa ter `test` como palavra (`faq_test`) e a URL
+não pode ter parâmetros na query, que trocam o host ou o banco da conexão.
 """
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -23,6 +26,7 @@ from app.config import Settings
 
 RAIZ_DO_BACKEND = Path(__file__).resolve().parents[2]
 HOSTS_LOCAIS = {"127.0.0.1", "localhost", "::1"}
+PALAVRAS_DE_BANCO_DE_TESTE = {"test", "tests", "teste", "testes"}
 TABELAS_F03 = "mensagem_ip, bloqueio_ip, sessao_chat, ciclo_sessao"
 
 
@@ -41,14 +45,24 @@ def _ambiente_do_subprocesso(url: str) -> dict[str, str]:
 
 
 def motivo_para_recusar_banco_de_teste(url: str) -> str | None:
-    """Por que a URL não serve para os testes que apagam o schema, ou None se serve."""
-    host = urlsplit(url).hostname
-    if host not in HOSTS_LOCAIS:
-        return f"TEST_DATABASE_URL precisa apontar para um banco local (apaga o schema); host atual: {host}"
+    """Por que a URL não serve para os testes que apagam o schema, ou None se serve.
+
+    Lê a URL com o mesmo parser do SQLAlchemy, para a guarda ver o host e o banco que a conexão vai usar.
+    """
+    try:
+        lida = make_url(url)
+    except (ArgumentError, ValueError):
+        # a mensagem do erro pode trazer a URL inteira, com a senha
+        return "TEST_DATABASE_URL não é uma URL de banco que o SQLAlchemy consiga ler"
+    # o asyncpg do SQLAlchemy junta a query aos argumentos da conexão: `?host=` ou `?database=` venceriam a URL
+    if lida.query:
+        return f"TEST_DATABASE_URL não pode ter parâmetros na query (apaga o schema); parâmetros: {sorted(lida.query)}"
+    if lida.host not in HOSTS_LOCAIS:
+        return f"TEST_DATABASE_URL precisa apontar para um banco local (apaga o schema); host atual: {lida.host}"
     # o banco de desenvolvimento também costuma estar em localhost: só o nome separa um do outro
-    banco = urlsplit(url).path.lstrip("/")
-    if "test" not in banco.lower():
-        return f"TEST_DATABASE_URL precisa de um banco com 'test' no nome (apaga o schema); banco atual: {banco!r}"
+    banco = lida.database or ""
+    if not PALAVRAS_DE_BANCO_DE_TESTE & set(re.split(r"[^a-z0-9]+", banco.lower())):
+        return f"TEST_DATABASE_URL precisa de um banco com 'test' como palavra no nome; banco atual: {banco!r}"
     return None
 
 
