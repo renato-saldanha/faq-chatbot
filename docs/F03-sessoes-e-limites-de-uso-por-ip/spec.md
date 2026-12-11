@@ -57,7 +57,7 @@
 ## 2. Architecture Impact
 
 **Affected components:**
-- Backend: `backend/app/config.py`, `backend/app/main.py`, `backend/app/api/chat.py`, `backend/app/models/`, `backend/app/repositories/limites_demo_repository.py`, `backend/app/services/limites_demo_service.py`, `backend/app/services/clock.py`, `backend/app/services/client_ip.py`, `backend/app/services/mensagens_demo.py`, `backend/app/services/classificador_entrada.py`, `backend/app/logging_privacy.py`, `backend/alembic/versions/0002_sessoes_e_limites_demo.py`.
+- Backend: `backend/app/config.py`, `backend/app/main.py`, `backend/app/api/chat.py`, `backend/app/models/`, `backend/app/repositories/limites_demo_repository.py`, `backend/app/services/limites_demo_service.py`, `backend/app/services/clock.py`, `backend/app/services/client_ip.py`, `backend/app/services/mensagens_demo.py`, `backend/app/services/classificador_entrada.py`, `backend/app/logging_privacy.py`, `backend/alembic/versions/0004_sessoes_e_limites_demo.py`.
 - Frontend: `frontend/src/components/domain/chat-window.tsx`, `frontend/src/lib/use-demo-session.ts`, `frontend/src/components/domain/chat-blocked-card.tsx`, `frontend/src/components/domain/contact-message.tsx`, `frontend/src/lib/api.ts`, `frontend/src/types/api.ts`, `frontend/src/app/globals.css`.
 - Infra e documentação: `docker-compose.demo.yml`, `frontend/Dockerfile`, `frontend/playwright.config.ts`, `frontend/playwright.demo.config.ts`, `.github/workflows/ci.yml`, `.env.example`, `README.md`.
 
@@ -85,12 +85,12 @@ graph TD
 |----------|----------------|----------------------|-----------|
 | Atomicidade por IP entre instâncias | Transação com `pg_advisory_xact_lock(1, hashtext(ip_hash))` para criação de sessão e `pg_advisory_xact_lock(2, hashtext(ip_hash))` para o limite por minuto; reserva da pergunta por `UPDATE ... WHERE perguntas_respondidas < limite AND encerrada_em IS NULL RETURNING` | Linha por IP com `SELECT ... FOR UPDATE` ou nível `SERIALIZABLE` com nova tentativa | Colisão de `hashtext` só serializa dois IPs sem necessidade. O lock de transação funciona com o pooler em modo transação do Neon, ao contrário do lock de sessão |
 | Fonte da hora | Relógio injetável (`Clock`), lido pelo serviço e gravado nas colunas por parâmetro; `SystemClock` (UTC) em produção; `ControllableClock` só por substituição em processo | `now()` do Postgres | Permite verificar os critérios de 7 dias sem esperar. A hora vem da instância, e uma diferença de relógio entre instâncias da Vercel é desprezível para janelas de 60 s e de dias |
-| Verificação de `IP_HASH_SECRET` | Na importação de `app/main.py`: registra `IP_HASH_SECRET é obrigatório com DEMO_MODE=1` com `logger.error` e levanta `RuntimeError` | `lifespan` do FastAPI | A importação falha em qualquer runtime (uvicorn, Vercel, TestClient). O `lifespan` pode não rodar no runtime Python da Vercel. O probe mostra que o uvicorn sai com código 1 nos dois casos |
+| Verificação de `IP_HASH_SECRET` | Na importação de `app/main.py`: registra `IP_HASH_SECRET é obrigatório com DEMO_MODE=1` com `logger.error` e levanta `RuntimeError`. A mesma verificação recusa `DEMO_CONTACT_EMAIL` vazio (`DEMO_CONTACT_EMAIL é obrigatório com DEMO_MODE=1`), checado depois do segredo | `lifespan` do FastAPI | A importação falha em qualquer runtime (uvicorn, Vercel, TestClient). O `lifespan` pode não rodar no runtime Python da Vercel. O probe mostra que o uvicorn sai com código 1 nos dois casos |
 | Limite em memória no modo demonstração | `@limiter.limit("10/minute", exempt_when=...)` isenta `/api/chat/ask` com `DEMO_MODE=1`; o limite de F03 no Postgres substitui o do `slowapi` | Manter os dois limites | Com os dois, o 429 do `slowapi` passaria na frente do 403 e do 410 (quebrando a ordem do PRD) e o `slowapi` registraria o IP em log (probe) |
 | Privacidade no log | Filtro em `logging.getLogger("uvicorn.access")`, instalado só com `DEMO_MODE=1`, que troca o endereço do cliente por `-` | Desligar o log de acesso no `entrypoint.sh` | O filtro vale para qualquer forma de subir o uvicorn e mantém o resto da linha (método, rota, status) |
 | Mensagens de fim de sessão | O backend monta `aviso_encerramento` e `contato` na resposta de `/ask`, como já faz com `mensagem` e `contato` no 403 | O frontend monta os textos a partir de um campo `ultima_sessao` | O texto que depende de `DEMO_CONTACT_EMAIL` fica num lugar só (backend). O frontend só transforma o `contato` em link |
 | Modo demonstração no frontend | `process.env.NEXT_PUBLIC_DEMO === "1"` (padrão existente em `demo-banner.tsx` e `login-form.tsx`) | Descobrir em tempo de execução chamando `/api/chat/session` | Exige que frontend e backend da demo tenham as duas variáveis. Em troca, fora do modo demonstração não há nenhuma chamada nem estado de preparação |
-| Uma sessão por carregamento | Efeito protegido por `useRef` no hook `useDemoSession`, com o identificador só em estado React | Cache em módulo | Cobre a dupla execução de efeitos do `StrictMode` em desenvolvimento. Recarregar (F5) recria o módulo e a sessão |
+| Uma sessão por carga da página (decisão do dono em 09/12/2026) | Cache em módulo em `use-demo-session.ts`: a criação em andamento (a promessa) e o último estado da sessão ficam numa variável do módulo, só em memória. A navegação interna do Next (`<Link>`, `router`) mantém o módulo, então voltar do painel ao chat reaproveita a sessão. Recarregar (F5), abrir uma URL nova ou outra aba recria o módulo e abre outra sessão. O histórico de mensagens não é guardado: a janela volta vazia, com a mesma sessão | Efeito protegido por `useRef`, com o identificador só em estado React | O `useRef` abria uma sessão por montagem da janela: quem alterna entre chat e painel gastaria uma sessão por volta e seria bloqueado na 2ª volta ("Riscos registrados"). O PRD §6 F03 ("abrir, recarregar com F5, voltar depois") é lido como carga da página, e "voltar depois" como voltar ao site mais tarde. A promessa compartilhada também cobre a dupla execução de efeitos do `StrictMode` |
 | Corpo de erro no frontend | `ApiError` passa a guardar o corpo (`body`), e o 403 é lido como `{bloqueado, mensagem, contato}` | Ler o corpo em cada chamada | Mantém a convenção de diferenciar por `status` (ARQUITETURA.md) e dá acesso ao corpo de bloqueio |
 
 **Changes from the previous version:** a versão anterior é a primeira geração desta pasta, em 04/12/2026.
@@ -98,6 +98,10 @@ graph TD
 | Previous choice | New choice | Input that changed it |
 |-----------------|-----------|-----------------------|
 | `sessao_id` fora do formato UUID respondia 410, validado na rota (Assumption 11, `API-CONTRACT-04`) | O campo passa a ser `UUID \| None` no modelo do corpo, e um valor fora do formato recebe o 422 padrão do FastAPI, antes das verificações de F03 | Decisão do dono do projeto em 04/12/2026 |
+| `DEMO_CONTACT_EMAIL` vazio era aceito, e a mensagem de bloqueio terminava em "escreva para ." | Com `DEMO_MODE=1`, o backend não sobe com o contato vazio ou só de espaços, como com `IP_HASH_SECRET` | Achado 3 da revisão da PR #43; decisão do dono em 10/12/2026 |
+| Os ids de `ciclo_sessao`, `bloqueio_ip` e `mensagem_ip` usavam `Identity` na migration 0004, e os modelos não: o `alembic check` acusava divergência | A migration 0004 usa `primary_key=True` sem `Identity`, como as migrations 0001 a 0003, e `test_migracoes_pg.py` confere as tabelas da F03 com o `alembic check` | Achado 2 da revisão da PR #43; decisão do dono em 10/12/2026 |
+| Os testes com Postgres real apagavam o schema de qualquer banco em host local | O nome do banco de `TEST_DATABASE_URL` também precisa conter `test` (critério substituído na linha seguinte) | Achado 4 da revisão da PR #43; decisão do dono em 10/12/2026 |
+| A guarda aceitava `test` em qualquer ponto do nome (`latest_prod` passava) e lia o host com `urlsplit`, sem olhar a query: `?host=` e `?database=` trocavam o destino da conexão | O nome do banco precisa ter `test`, `tests`, `teste` ou `testes` como palavra, separada por `_`, `-` ou outro sinal (`faq_test`). A URL é lida com o `make_url` do SQLAlchemy e é recusada se tiver qualquer parâmetro na query | Achados 1 e 2 da revisão do commit d694a9d, corrigidos na mesma entrega (Regra 13), em 10/12/2026 |
 | Os riscos do `X-Forwarded-For` na Vercel ficavam em aberto, e o de falsificação afirmava que "a Vercel documenta que sobrescreve" o cabeçalho | Os dois riscos citam o que a documentação diz de fato e registram o teste na demo publicada: o backend recebe o IP real do visitante, e cabeçalhos forjados não chegam | Documentação da Vercel e teste com a rota temporária do PR #31, em 04/12/2026 (ver Riscos registrados e Baseline probes) |
 
 ### Assumptions and Decisions (Auto-Accept Policy)
@@ -121,11 +125,11 @@ Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a
 15. **`IP_HASH_SECRET` só com espaços conta como vazia** (Partial PRD specifications).
 16. **Valores de teste:** `IP_HASH_SECRET=f03-segredo-de-teste`, IPs de documentação `203.0.113.7` e `198.51.100.9` (RFC 5737), `T0 = 2026-12-04T12:00:00Z` e `SIMILARITY_BACKEND=fuzzy` com `SIMILARITY_THRESHOLD=0.55` (valores do `.env.example`), para nenhum teste chamar a OpenAI (Greenfield / no convention found → padrão da stack).
 17. **Convenções de Prerequisites:** o projeto não tem pasta de fixtures nem contratos anteriores. O estado persistente vem das migrations e do seed existente (`python -m scripts.seed_faq`), a configuração vem de variáveis de ambiente lidas pelo `Settings` e os mocks de frontend seguem `vi.mock("@/lib/api")`. F03 não tem Static inputs (No codebase patterns found → convenção existente).
-18. **Testes com Postgres real:** os testes de atomicidade e de relógio precisam de Postgres. Ficam em `backend/tests/integration/`, marcados com `postgres` e pulados sem `TEST_DATABASE_URL`. O job `backend` do CI ganha um serviço `pgvector/pgvector:pg16` e a variável `TEST_DATABASE_URL`. Isso diverge da convenção de testes só com mocks (ARQUITETURA.md), porque concorrência não se verifica com mocks (Feature requires new technology → auto-confirmado e documentado).
+18. **Testes com Postgres real:** os testes de atomicidade e de relógio precisam de Postgres. Ficam em `backend/tests/integration/`, marcados com `postgres` e pulados sem `TEST_DATABASE_URL`. O job `backend` do CI ganha um serviço `pgvector/pgvector:pg16` e a variável `TEST_DATABASE_URL`. Como os testes apagam o schema, a URL precisa apontar para um host local e para um banco com `test` como palavra no nome (como `faq_test`), sem parâmetros na query. Isso diverge da convenção de testes só com mocks (ARQUITETURA.md), porque concorrência não se verifica com mocks (Feature requires new technology → auto-confirmado e documentado).
 19. **Teste de navegador do modo demonstração fora do CI:** `frontend/e2e/demo/` roda com `playwright.demo.config.ts` contra a stack `docker-compose.demo.yml`. O `playwright.config.ts` padrão ignora `demo/`, então o job `e2e` atual não muda (Technical decisions with a clear recommendation).
 20. **Superfícies do contrato:** Service (consumidores F04 e F06 nomeados na Seção 8 do PRD), HTTP API, CLI (subida do backend), UI, E2E e a extensão Deploy (código `DEP` nos IDs, verificação manual depois do deploy) para o critério da demo publicada (Contract surface set ambiguous → todas as superfícies com sinal no PRD).
 21. **Quality gates incluídos automaticamente** (Quality gates clarification → detected gates), detectados em `.github/workflows/ci.yml`, `backend/pyproject.toml`, `backend/requirements.txt` e `frontend/package.json`: `ruff check .`, `ruff format --check .`, `mypy .`, `pytest -v` (backend); `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build` (frontend); `npx playwright test` com a stack padrão (e2e). Não existe script que agregue os gates.
-22. **Migration `0002`** (`down_revision = "0001"`). Se outra feature da mesma onda criar uma `0002` antes, a cadeia é refeita no merge (Multiple conflicting patterns → mais recente).
+22. **Migration `0004`** (`down_revision = "0003"`): quando a F03 foi implementada, a cadeia já ia até a `0003`. Se outra feature da mesma onda criar uma `0004` antes, a cadeia é refeita no merge (Multiple conflicting patterns → mais recente).
 
 **Riscos registrados:**
 - **Cabeçalho `X-Forwarded-For` na Vercel (verificado em 04/12/2026 numa rede; DEP-NETWORKS-01 confere duas redes no deploy):** o PRD fixa o primeiro endereço do `X-Forwarded-For`. A documentação da Vercel não resolvia se o rewrite do Next entrega ao backend o IP do visitante ou um IP da própria infraestrutura:
@@ -137,11 +141,11 @@ Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a
 - **Falsificação do cabeçalho (verificado em 04/12/2026):** `X-Forwarded-For`, `X-Real-IP` e `X-Vercel-Forwarded-For` forjados com `203.0.113.7` não chegaram ao backend, nem pelo frontend nem na chamada direta ao backend: a Vercel os substituiu pelo IP real. No `docker compose` local, o cabeçalho é confiado como chega.
 - **Logs da plataforma:** "linha de log" foi interpretada como a saída do processo do backend (logs da aplicação e do servidor). Os logs de requisição da própria Vercel ficam fora do produto e não foram sondados.
 - Nenhum limite numérico do contrato tem folga abaixo de 20% (o contrato não afirma limites de tempo).
-- **Volta do painel ao chat consome sessões (decisão em aberto, responsável: dono do projeto, antes da etapa 11 do plano; registrado em 08/12/2026):**
+- **Volta do painel ao chat consome sessões (registrado em 08/12/2026; resolvido pelo dono em 09/12/2026 com a opção 1, já refletida na decisão "Uma sessão por carga da página", no plano e nos itens `UI-SESSION-05`, `UI-SESSION-06` e `E2E-SESSION-04` do contrato):**
   - Desde as PRs #37 e #39, a tela de login e a barra do painel têm o link "Voltar ao chat", e quem ainda tem sessão de admin vai direto do "Painel interno" ao painel. Os links são navegação do Next (`<Link>`), sem recarregar a página, mas a página `/` monta de novo.
-  - Com a decisão da tabela acima (identificador só em estado React, cache em módulo descartado), cada volta ao chat abriria uma sessão nova. Quem avalia a demo e alterna entre chat e painel gasta uma sessão por volta. Com 2 sessões por ciclo, a segunda volta já é a 3ª criação, que bloqueia o IP por `DEMO_BLOCK_DAYS`.
+  - Com a decisão anterior (identificador só em estado React, cache em módulo descartado), cada volta ao chat abriria uma sessão nova. Quem avalia a demo e alterna entre chat e painel gasta uma sessão por volta. Com 2 sessões por ciclo, a segunda volta já é a 3ª criação, que bloqueia o IP por `DEMO_BLOCK_DAYS`.
   - O PRD §6 F03 diz: "Cada carregamento da página do chat (abrir, recarregar com F5, voltar depois) chama `POST /api/chat/session`". "Voltar depois" é ambíguo: pode ser voltar ao site mais tarde ou voltar pela navegação interna. Opções:
-    1. Guardar o identificador em módulo, a alternativa descartada na tabela. A sessão sobrevive à navegação interna e só uma carga completa (F5, URL nova) abre outra. Muda a decisão "Uma sessão por carregamento", e o contrato precisa de um item E2E novo que cubra a volta do painel, ao lado de `E2E-SESSION-01` a `03`. O `UI-SESSION-03` só cobre a dupla execução do `StrictMode`.
+    1. Guardar o identificador em módulo, a alternativa então descartada na tabela (a escolhida). A sessão sobrevive à navegação interna e só uma carga completa (F5, URL nova) abre outra. Muda a decisão "Uma sessão por carregamento", e o contrato precisa de um item E2E novo que cubra a volta do painel, ao lado de `E2E-SESSION-01` a `03`. O `UI-SESSION-03` só cobre a dupla execução do `StrictMode`.
     2. Manter a decisão e aceitar o consumo, avisando no painel que voltar ao chat abre uma conversa nova. A carga inicial usa a 1ª sessão, a 1ª volta usa a 2ª e última do ciclo, e a 2ª volta bloqueia o IP. Então o aviso precisa aparecer antes da 1ª volta.
     3. Não contar sessão para quem tem sessão de admin válida. Muda a regra do PRD §6 F03 e passa pela regeneração do PRD. Risco: o login da demo é aberto. O formulário já traz `admin@demo.test` e o código vem na resposta (`codigo_demo`), então qualquer visitante teria uma sessão de admin em dois cliques e escaparia do limite de sessões por IP e do bloqueio, deixando a cota da OpenAI sem teto por IP. Só valeria com o login da demo restrito.
 
@@ -561,7 +565,7 @@ for cabecalhos, rotulo in ((None, "sem cabeçalhos extras"), (forjado, "com cabe
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
-| `frontend/src/lib/use-demo-session.ts` | New | Ciclo de vida da sessão de chat no modo demonstração | Chamar `POST /api/chat/session` uma vez por montagem (guarda com `useRef`); manter `sessaoId` só em estado React; expor o estado `preparando`, `pronta`, `bloqueada`, `encerrada`, `expirada` ou `indisponivel`, mais o bloqueio (`mensagem`, `contato`) e o aviso (`texto`, `contato`) |
+| `frontend/src/lib/use-demo-session.ts` | New | Ciclo de vida da sessão de chat no modo demonstração | Chamar `POST /api/chat/session` uma vez por carga da página: a criação em andamento e o último estado da sessão ficam numa variável do módulo, nunca em storage nem cookie, e são reaproveitados quando a janela de chat monta de novo na mesma carga; atualizar esse estado a cada resposta (`perguntas_restantes`, encerramento, expiração, bloqueio); uma criação que falhou (503, erro de rede) não fica guardada, e a próxima montagem tenta de novo; exportar um reset do cache só para os testes; expor o estado `preparando`, `pronta`, `bloqueada`, `encerrada`, `expirada` ou `indisponivel`, mais o bloqueio (`mensagem`, `contato`) e o aviso (`texto`, `contato`) |
 | `frontend/src/components/domain/chat-window.tsx` | Modified | Janela do chat | Com `NEXT_PUBLIC_DEMO=1`: usar o hook, desabilitar campo, botão e sugestões fora do estado `pronta`, placeholder "Preparando o chat...", enviar `{pergunta, sessao_id}`, tratar `sessao_encerrada`/`aviso_encerramento`, 403 (cartão), 410 (aviso de expiração), 429 (texto do modo demonstração na bolha). Sem a flag: comportamento atual inalterado |
 | `frontend/src/components/domain/contact-message.tsx` | New | Texto com e-mail clicável | Renderizar um texto e transformar a ocorrência de `contato` num link `mailto:` (texto do link = e-mail), deixando a pontuação fora do link |
 | `frontend/src/components/domain/chat-blocked-card.tsx` | New | Cartão de bloqueio | Substituir o formulário; mostrar só a `mensagem` do backend com `ContactMessage`; `role="alert"` |
@@ -597,7 +601,7 @@ for cabecalhos, rotulo in ((None, "sem cabeçalhos extras"), (forjado, "com cabe
 
 | Migration File | Tables Affected | Operation | Notes |
 |----------------|-----------------|-----------|-------|
-| `backend/alembic/versions/0002_sessoes_e_limites_demo.py` | `ciclo_sessao`, `sessao_chat`, `bloqueio_ip`, `mensagem_ip` | CREATE | Revisão `0002`, `down_revision = "0001"`; `downgrade` remove as 4 tabelas |
+| `backend/alembic/versions/0004_sessoes_e_limites_demo.py` | `ciclo_sessao`, `sessao_chat`, `bloqueio_ip`, `mensagem_ip` | CREATE | Revisão `0004`, `down_revision = "0003"` (as migrations `0002` e `0003` de F01 e F02 já existiam); `downgrade` remove as 4 tabelas |
 
 **Infra e documentação:**
 
@@ -723,6 +727,7 @@ Os códigos acima nomeiam as condições. O corpo não traz campo de código, se
 - **`sessao_id` inexistente, forjado ou de outro IP:** 410. A tela mostra "Sua conversa expirou. Recarregue a página para começar uma nova."
 - **Três criações simultâneas do mesmo IP com ciclo zerado:** o lock consultivo serializa as três. Duas criam sessão e a terceira cria o bloqueio `sessoes_esgotadas`.
 - **`DEMO_MODE=1` sem `IP_HASH_SECRET`:** o backend não sobe e registra `IP_HASH_SECRET é obrigatório com DEMO_MODE=1`.
+- **`DEMO_MODE=1` com `DEMO_CONTACT_EMAIL` vazio:** o backend não sobe e registra `DEMO_CONTACT_EMAIL é obrigatório com DEMO_MODE=1`. Sem o contato, a mensagem de bloqueio terminaria em "escreva para .". Essa verificação não tem item no `contract.md`: os itens do contrato cobrem os critérios de aceite do PRD, e ela não é um deles (veio do achado 3 da revisão da PR #43). A prova é `TestContatoDoModoDemonstracao` e a subida do `uvicorn` com o contato vazio ou só de espaços, que sai com código 1 sem chegar a "Uvicorn running" (revisão do commit d694a9d, achado 3).
 - **Quatro perguntas simultâneas do mesmo IP:** o lock consultivo de mensagens serializa a verificação da janela. No máximo 3 passam e as demais recebem 429.
 
 **Interface de serviço para F04 e F06** (métodos públicos de `LimitesDemoService`, com o relógio injetado):
@@ -860,10 +865,12 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 | `backend/tests/test_chat.py` (inalterado) | Integration (rota, mocks) | Modo normal | Continua passando |
 | `backend/tests/test_main_startup.py` | Integration (processo) | Subida do uvicorn com `DEMO_MODE=1` sem `IP_HASH_SECRET` | 100% |
 | `backend/tests/integration/test_limites_demo_pg.py` | Integration (Postgres real, marcador `postgres`) | Atomicidade, relógio de 7 dias, janela por minuto, `CHECK` de hash | Cenários do PRD |
+| `backend/tests/integration/test_migracoes_pg.py` | Integration (Postgres real, marcador `postgres`) | `alembic check` sem divergência nas tabelas da F03 | As 4 tabelas |
+| `backend/tests/test_banco_de_teste_local.py` | Unit | Guarda de `TEST_DATABASE_URL` no `conftest` de `tests/integration` (host local e presente, `test` como palavra no nome e URL sem query) | 100% da guarda |
 | `frontend/src/components/domain/chat-window.test.tsx` (modified) | Component | Estados do modo demonstração e modo normal | 90% |
 | `frontend/src/components/domain/contact-message.test.tsx` | Component | Link `mailto:` | 100% |
 | `frontend/src/components/domain/chat-blocked-card.test.tsx` | Component | Cartão de bloqueio | 100% |
-| `frontend/e2e/demo/sessao.spec.ts` | E2E (stack `docker-compose.demo.yml`) | Sessão por carregamento, recarga, duas abas, cartão de bloqueio | Fluxos principais |
+| `frontend/e2e/demo/sessao.spec.ts` | E2E (stack `docker-compose.demo.yml`) | Sessão por carregamento, recarga, duas abas, volta do painel, cartão de bloqueio | Fluxos principais |
 
 **`backend/tests/test_config.py` (novas funções):** nas funções com `demo_mode=True`, o `Settings` recebe também `jwt_secret_key` sintético com 32 caracteres ou mais. Sem ele, desde a PR #40, a construção falha antes com `ConfiguracaoInseguraError`.
 
@@ -872,6 +879,7 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 | `test_demo_mode_sem_ip_hash_secret_levanta_erro` | `Settings(demo_mode=True, ip_hash_secret="")` | `DemoConfigError` com "IP_HASH_SECRET é obrigatório com DEMO_MODE=1" |
 | `test_demo_mode_com_segredo_so_espacos_levanta_erro` | Segredo `"   "` | Mesmo erro |
 | `test_sem_demo_mode_nao_exige_segredo` | `demo_mode=False`, segredo vazio | Não levanta |
+| `TestContatoDoModoDemonstracao` | Contato vazio ou só de espaços (gerado com semente fixa), contato com conteúdo, sem `DEMO_MODE`, contato vazio lido do ambiente, segredo e contato vazios juntos | `DemoConfigError` com "DEMO_CONTACT_EMAIL é obrigatório com DEMO_MODE=1"; o segredo vazio é recusado primeiro; o erro não leva nenhum valor da configuração |
 | `test_padroes_dos_limites_demo` | Valores padrão | 2, 10, 3, 7, 7 e o e-mail padrão |
 
 **`backend/tests/test_client_ip.py`:**
@@ -956,6 +964,8 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 | `mostra Preparando o chat... enquanto a sessão é criada` | Criação pendente | Campo, botão e sugestões desabilitados; placeholder |
 | `libera o campo depois do 201` | Criação resolvida | Campo habilitado com o placeholder atual |
 | `cria uma única sessão em StrictMode` | Renderização dentro de `React.StrictMode` | `api.post("/api/chat/session")` chamado 1 vez; storage e cookie sem o id |
+| `montar de novo na mesma carga reaproveita a sessão` | Desmontar e montar de novo a janela | `api.post("/api/chat/session")` chamado 1 vez; a pergunta seguinte leva o mesmo `sessao_id` |
+| `criação que falhou não fica guardada` | 503 na 1ª criação, desmontar e montar de novo | `api.post("/api/chat/session")` chamado 2 vezes; campo habilitado |
 | `envia sessao_id junto com a pergunta` | Pergunta digitada | Corpo `{pergunta, sessao_id}` |
 | `mostra aviso de limite da conversa e desabilita a digitação` | `sessao_encerrada` | Texto e campo desabilitado |
 | `mostra aviso de limite da demonstração com mailto` | `contato` preenchido | Link `mailto:` |
@@ -964,7 +974,7 @@ As linhas de `mensagem_ip` do mesmo IP mais antigas que 60 s são apagadas na pr
 | `410 mostra conversa expirada` | `ApiError(410)` | Texto e campo desabilitado |
 | `503 na criação mostra indisponível` | `ApiError(503)` | Texto e campo desabilitado |
 
-Os testes atuais de `chat-window.test.tsx` continuam como estão e cobrem o modo normal.
+Cada teste do bloco começa com o cache do módulo limpo, pelo reset exportado só para os testes. Os testes atuais de `chat-window.test.tsx` continuam como estão e cobrem o modo normal.
 
 **E2E (`frontend/e2e/demo/sessao.spec.ts`, `npx playwright test -c playwright.demo.config.ts` com `docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build`):** um `beforeEach` esvazia as tabelas de F03 (`docker compose exec -T postgres psql -U postgres -d faq_chatbot -c "TRUNCATE sessao_chat, ciclo_sessao, bloqueio_ip, mensagem_ip"`).
 
@@ -973,4 +983,5 @@ Os testes atuais de `chat-window.test.tsx` continuam como estão e cobrem o modo
 | `um carregamento cria uma sessão e não guarda o id` | `page.waitForResponse` em `/api/chat/session` | 1 POST, 201; `localStorage`, `sessionStorage` e `context.cookies()` sem o id |
 | `recarregar abre uma sessão nova` | `page.reload()` | Novo POST com outro id |
 | `duas abas são duas sessões` | Duas páginas no mesmo contexto | Dois POSTs, ids diferentes |
+| `voltar do painel reaproveita a sessão` | "Painel interno" e "Voltar ao chat" pela navegação interna | Nenhum POST novo de sessão; a pergunta seguinte leva o mesmo id e devolve `perguntas_restantes: 9` |
 | `terceiro carregamento mostra o cartão de bloqueio` | Três `page.goto("/")` | 403, cartão com o texto e o `mailto:` |

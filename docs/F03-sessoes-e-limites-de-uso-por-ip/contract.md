@@ -72,6 +72,7 @@ Cada gate precisa passar para que a feature seja considerada pronta.
 | Com `DEMO_MODE=1` e `IP_HASH_SECRET` vazia, o backend não sobe e registra `IP_HASH_SECRET é obrigatório com DEMO_MODE=1`. | CLI-STARTUP-01, CLI-STARTUP-02 |
 | Sem `DEMO_MODE`, `/api/chat/ask` funciona sem `sessao_id`, e a 11ª pergunta em 1 minuto continua respondendo 429, como no e2e atual. | API-ACTIVATION-01, API-ACTIVATION-02, API-ACTIVATION-03, UI-ACTIVATION-01, UI-ACTIVATION-02, UI-ACTIVATION-03, E2E-ACTIVATION-01 |
 | Ao carregar a página, o frontend faz exatamente 1 chamada a `POST /api/chat/session`, e não guarda `sessao_id` em localStorage, sessionStorage nem cookie. | UI-SESSION-03, E2E-SESSION-01, E2E-SESSION-02, E2E-SESSION-03 |
+| Voltar ao chat pela navegação interna, na mesma carga da página, reaproveita a sessão sem nova chamada a `POST /api/chat/session`; uma criação que falhou não fica guardada (decisão do dono em 09/12/2026, spec Seção 3). | UI-SESSION-05, UI-SESSION-06, E2E-SESSION-04 |
 | A tela de bloqueio mostra o texto definido em F03, com `DEMO_CONTACT_EMAIL` como link `mailto:`, e não contém nenhuma indicação de prazo ou data. | UI-BLOCK-01, UI-BLOCK-02, UI-BLOCK-03, E2E-BLOCK-01 |
 | Na demo publicada, duas redes diferentes (por exemplo, rede residencial e rede móvel) recebem ciclos independentes: esgotar as sessões numa não bloqueia a outra. | DEP-NETWORKS-01, API-BLOCK-04 |
 
@@ -540,6 +541,22 @@ Consumidores fora desta feature (PRD Seção 8): F04 (Detecção de entradas inv
   - a bolha do bot mostra "Resposta qualquer"
   - o campo de pergunta volta a ficar habilitado
 
+#### `UI-SESSION-05` — montar a janela de novo na mesma carga reaproveita a sessão
+- given: (default); a criação de sessão simulada resolve com { sessao_id: "6f1c2d3e-4b5a-4c7d-9e8f-0a1b2c3d4e5f", perguntas_restantes: 10 }; a pergunta simulada responde 200 com { resposta: "Resposta qualquer", faq_item_id: 1, categoria: "Geral", sem_resposta: false, score: 0.9, perguntas_restantes: 9, sessao_encerrada: false, aviso_encerramento: null, contato: null }
+- when: renderizar a janela de chat, aguardar a criação resolver, desmontar a janela, renderizá-la de novo no mesmo módulo, digitar "Como recupero minha senha?" e clicar em "Enviar"
+- then:
+  - a criação de sessão é chamada exatamente 1 vez
+  - a pergunta é chamada com o corpo exatamente { pergunta: "Como recupero minha senha?", sessao_id: "6f1c2d3e-4b5a-4c7d-9e8f-0a1b2c3d4e5f" }
+  - a bolha do bot mostra "Resposta qualquer"
+
+#### `UI-SESSION-06` — uma criação que falhou não fica guardada
+- given: (default); a criação de sessão simulada rejeita com status 503 na 1ª chamada e resolve com { sessao_id: "6f1c2d3e-4b5a-4c7d-9e8f-0a1b2c3d4e5f", perguntas_restantes: 10 } na 2ª
+- when: renderizar a janela de chat, aguardar o texto M-INDISPONIVEL, desmontar a janela, renderizá-la de novo no mesmo módulo e aguardar a criação resolver
+- then:
+  - a criação de sessão é chamada exatamente 2 vezes
+  - o campo de pergunta está habilitado
+  - o campo de pergunta mostra o placeholder "Digite sua pergunta..."
+
 ### Perguntas por sessão
 
 **Common given:** `NEXT_PUBLIC_DEMO=1`; a sessão foi criada com sessao_id "6f1c2d3e-4b5a-4c7d-9e8f-0a1b2c3d4e5f".
@@ -658,6 +675,14 @@ Consumidores fora desta feature (PRD Seção 8): F04 (Detecção de entradas inv
   - exatamente 2 requisições POST a `/api/chat/session` foram enviadas, uma por aba
   - os dois `sessao_id` devolvidos são diferentes
 
+#### `E2E-SESSION-04` — voltar do painel ao chat reaproveita a sessão
+- given: (default), e a página `http://localhost:3000/` foi aberta e o campo de pergunta ficou habilitado (sessão 1 criada)
+- when: clicar no link "Painel interno", aguardar o formulário de login, clicar no link "Voltar ao chat", aguardar o campo de pergunta ficar habilitado, digitar "Como recupero minha senha?" e clicar em "Enviar"
+- then:
+  - exatamente 1 requisição POST a uma URL terminada em `/api/chat/session` foi enviada desde a abertura da página
+  - a requisição POST a `/api/chat/ask` leva no corpo o `sessao_id` da sessão 1
+  - a resposta dessa pergunta é 200 com `perguntas_restantes: 9`
+
 ### Bloqueio
 
 #### `E2E-BLOCK-01` — o terceiro carregamento mostra o cartão de bloqueio
@@ -692,4 +717,4 @@ Consumidores fora desta feature (PRD Seção 8): F04 (Detecção de entradas inv
 - then:
   - o campo de pergunta fica habilitado
   - nenhum cartão de bloqueio é exibido
-- notes: bloqueia o IP da rede A por `DEMO_BLOCK_DAYS`; se for preciso desbloquear, isso é feito direto no banco (PRD §7).
+- notes: owner-executed; manual acceptance — o dono abre a demo publicada 3 vezes pela rede A (a 3ª mostra o cartão de bloqueio) e depois 1 vez pela rede B, e confere o campo habilitado e nenhum cartão de bloqueio na rede B. Bloqueia o IP da rede A por `DEMO_BLOCK_DAYS`; se for preciso desbloquear, isso é feito direto no banco (PRD §7).

@@ -39,7 +39,7 @@ O ponto central foi a busca por similaridade. Implementei três abordagens (léx
 - **Arquitetura em camadas com injeção de dependência.** `api → services → repositories → models`, e nenhuma camada pula a de baixo. Os services são testados com fakes, sem precisar de um Postgres rodando.
 - **Login sem senha e com proteção contra força bruta.** Código OTP de 6 dígitos e sessão em JWT num cookie `httpOnly` / `secure` / `samesite=strict`. Há limites separados para pedir código (3 a cada 15 min) e para tentar validá-lo (5 a cada 15 min).
 - **Demo serverless sem estado.** Na Vercel não há memória compartilhada entre invocações nem servidor de e-mail. No modo demonstração, o código OTP é derivado por HMAC-SHA256 do segredo, do e-mail e de uma janela de 5 minutos, então qualquer instância valida um código gerado por outra.
-- **Testes em três níveis.** 398 testes no backend (pytest), 47 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
+- **Testes em três níveis.** 597 testes no backend (pytest, 39 deles contra Postgres real), 81 no frontend (Vitest + Testing Library) e 16 E2E (Playwright) rodando contra a stack Docker real, mais 5 E2E do modo demonstração. Lint e checagem de tipos com ruff, mypy, ESLint e `tsc`. Tudo roda no GitHub Actions a cada push.
 
 ## Stack
 
@@ -71,7 +71,8 @@ O backend tem dois fluxos bem separados. O chat é público. Todo o resto exige 
 
 ```
 Chat (público)
-  POST /api/chat/ask                    rate limit de 10/min por IP
+  POST /api/chat/session                (só com DEMO_MODE=1) abre a sessão do carregamento da página
+  POST /api/chat/ask                    rate limit de 10/min por IP; na demo, os limites de sessão, de IP e de minuto, no Postgres
     → ChatService.ask()
       → SimilarityService.find_best_match()   fuzzy | embedding | hybrid
         → FaqRepository                       Postgres / distância de cosseno no pgvector
@@ -151,6 +152,8 @@ Para usar o algoritmo semântico, preencha `OPENAI_API_KEY` e defina `SIMILARITY
 
 Para voltar o banco ao estado inicial: `docker compose down -v && docker compose up --build`.
 
+Para ver o modo demonstração (sessões, limites por IP e cartão de bloqueio) localmente, com segredos sintéticos e a busca `fuzzy`: `docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build`. O teste de navegador desse modo roda com `cd frontend && npx playwright test -c playwright.demo.config.ts`, fora do CI.
+
 <details>
 <summary><strong>Variáveis de ambiente</strong></summary>
 
@@ -168,7 +171,14 @@ Todas estão em [.env.example](.env.example).
 | `ADMIN_EMAIL` | Único e-mail autorizado a entrar no painel |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Envio do código OTP. Vazio, o código vai para o log |
 | `JWT_SECRET_KEY` | Segredo de assinatura da sessão. Troque em produção: com `DEMO_MODE=1`, o backend não sobe com o valor padrão nem com menos de 32 caracteres, sem contar espaços nas pontas (gere com `openssl rand -hex 32`) |
-| `DEMO_MODE` | `1` liga o modo demonstração (OTP derivado por HMAC e devolvido na resposta) |
+| `DEMO_MODE` | `1` liga o modo demonstração: OTP derivado por HMAC e devolvido na resposta, sessões e limites de uso por IP no chat |
+| `IP_HASH_SECRET` | Obrigatória com `DEMO_MODE=1` (o backend não sobe sem ela). Chave do HMAC-SHA256 que identifica o IP; o banco guarda só o hash, nunca o endereço (gere com `openssl rand -hex 32`) |
+| `DEMO_CONTACT_EMAIL` | E-mail que aparece nas mensagens de bloqueio e de fim da demonstração, como link. Com `DEMO_MODE=1`, vazio (ou só espaços) impede o backend de subir |
+| `DEMO_SESSIONS_PER_IP` | Sessões que cada IP abre por ciclo. Padrão `2` |
+| `DEMO_QUESTIONS_PER_SESSION` | Perguntas que cada sessão aceita. Padrão `10` |
+| `DEMO_QUESTIONS_PER_MINUTE` | Mensagens por IP numa janela deslizante de 60 s. Padrão `3` |
+| `DEMO_CYCLE_DAYS` | Duração, em dias, do ciclo de sessões de cada IP |
+| `DEMO_BLOCK_DAYS` | Duração, em dias, do bloqueio de um IP que tenta abrir sessão além do ciclo |
 | `COOKIE_SECURE` | `true` por padrão. Use `false` só em HTTP local fora de localhost |
 | `CORS_ORIGINS` | Origens permitidas, separadas por vírgula. Padrão `http://localhost:3000` |
 
@@ -192,7 +202,8 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 | backend | `SIMILARITY_THRESHOLD` | `0.65` (o padrão `0.55` deixa perguntas fora da base receberem resposta errada com `fuzzy`) |
 | backend | `DATABASE_URL` | injetada pela integração Neon |
 | frontend | `BACKEND_URL` | URL do backend, usada nos `rewrites` |
-| frontend | `NEXT_PUBLIC_DEMO` | `1` exibe a faixa "Modo demonstração: dados fictícios" |
+| backend | `IP_HASH_SECRET` | segredo aleatório (`openssl rand -hex 32`), obrigatório com `DEMO_MODE=1` |
+| frontend | `NEXT_PUBLIC_DEMO` | `1` exibe a faixa "Modo demonstração: dados fictícios" e liga o fluxo de sessões do chat |
 
 </details>
 
@@ -201,12 +212,12 @@ A demo roda no plano gratuito, com dois projetos na Vercel e o Neon como banco (
 ```bash
 # Backend
 cd backend
-pytest tests/ -v            # 398 testes
+pytest tests/ -v            # 597 testes; sem TEST_DATABASE_URL, os 39 que usam Postgres real são pulados (o banco precisa ser local e ter `test` como palavra no nome, como `faq_test`, e a URL não pode ter parâmetros na query: o teste apaga o schema)
 ruff check . && mypy app/
 
 # Frontend
 cd frontend
-npm run test                # 47 testes
+npm run test                # 81 testes
 npm run lint && npx tsc --noEmit
 
 # E2E (precisa da stack de pé: docker compose up --build)
@@ -248,7 +259,7 @@ docker-compose.yml      # Postgres (pgvector) + backend + frontend
 ## Limitações conhecidas e próximos passos
 
 - **Um único admin**, definido por variável de ambiente, sem tabela de usuários nem perfis.
-- **O rate limit fica em memória**, por instância. Funciona num container único, mas na Vercel cada instância conta separadamente. O próximo passo seria um store compartilhado, como Redis.
+- **O rate limit fora do modo demonstração fica em memória**, por instância. Funciona num container único, mas na Vercel cada instância conta separadamente. Com `DEMO_MODE=1`, os limites por IP (sessões, perguntas e mensagens por minuto) ficam no Postgres e valem entre as instâncias.
 - **No modo demonstração**, o código OTP não é de uso único e não há limite de tentativas. É um trade-off consciente: o código já é exibido na tela, e o objetivo ali é deixar qualquer pessoa entrar.
 - **Faltam cabeçalhos de segurança** como CSP e HSTS.
 - **Ideia para evoluir:** agrupar as perguntas sem resposta por tema, para indicar quais assuntos estão faltando na base. A tabela de interações já tem uma coluna de embedding (pgvector) reservada para isso.
