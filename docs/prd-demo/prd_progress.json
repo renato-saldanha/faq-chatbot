@@ -36,13 +36,13 @@
       "priority": 1,
       "wave": 1,
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "cycles": 0,
       "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-04T18:45:11Z",
-      "completed_at": null
+      "report_path": "docs/F03-sessoes-e-limites-de-uso-por-ip/eval-report-2026-12-10T00-35-02Z.md",
+      "started_at": "2026-12-09T22:32:54Z",
+      "updated_at": "2026-12-10T20:43:38Z",
+      "completed_at": "2026-12-10T20:43:38Z"
     },
     "F04": {
       "name": "Detecção de entradas inválidas",

@@ -6,7 +6,7 @@
 - Postgres 16 com pgvector (imagem `pgvector/pgvector:pg16`) para as migrations e para os testes de integração (`TEST_DATABASE_URL`).
 - Variáveis novas do backend: `IP_HASH_SECRET` (obrigatória com `DEMO_MODE=1`), `DEMO_SESSIONS_PER_IP`, `DEMO_QUESTIONS_PER_SESSION`, `DEMO_QUESTIONS_PER_MINUTE`, `DEMO_CYCLE_DAYS`, `DEMO_BLOCK_DAYS` e `DEMO_CONTACT_EMAIL`, com os padrões do PRD.
 - Frontend: `NEXT_PUBLIC_DEMO=1` liga o fluxo de sessão (flag existente).
-- No deploy, fora do produto: a migration nova é aplicada no Neon pela máquina local (`alembic upgrade head`, como já documentado no README), e o dono do projeto define `IP_HASH_SECRET` no projeto `faq-chatbot-api` antes do deploy, senão o backend não sobe.
+- No deploy, fora do produto: a migration nova é aplicada no Neon pela máquina local (`alembic upgrade head`, como já documentado no README), e o dono do projeto define `IP_HASH_SECRET` no projeto `faq-chatbot-api` antes do deploy, senão o backend não sobe. Depois do deploy, o dono confere DEP-NETWORKS-01 (duas redes na demo publicada; item `owner-executed` do contrato).
 
 ### Stage 1: Configuração, identidade e persistência
 
@@ -34,7 +34,7 @@
 
 **10. Tipos e cliente HTTP** - Acrescentar os tipos de sessão, de bloqueio e dos campos novos da resposta, e expor o corpo da resposta nos erros de API. Ver spec, Seção 4 (Frontend).
 
-**11. Sessão por carregamento** - Antes de começar, resolver com o dono a decisão em aberto sobre a volta do painel ao chat (spec, Seção 3, "Riscos registrados"). Criar o hook que abre exatamente uma sessão por carregamento da página, guarda o identificador só na memória e expõe os estados de preparação, bloqueio, encerramento, expiração e indisponibilidade. Ver spec, Seção 1 (Fluxos de UX).
+**11. Sessão por carregamento** - Criar o hook que abre exatamente uma sessão por carga da página, com a criação em andamento e o último estado guardados numa variável do módulo, só na memória, reaproveitados quando a janela de chat monta de novo na mesma carga (decisão do dono em 09/12/2026; spec, Seção 3, "Uma sessão por carga da página"). Uma criação que falhou não fica guardada. O hook expõe os estados de preparação, bloqueio, encerramento, expiração e indisponibilidade. Ver spec, Seção 1 (Fluxos de UX).
 
 **12. Janela de chat e cartão de bloqueio** - Ligar o hook à janela de chat no modo demonstração e criar o cartão de bloqueio e o texto com e-mail clicável, com estilos nos temas claro e escuro. Fora do modo demonstração, a tela continua como hoje. Ver spec, Seção 1 (Fluxos de UX) e Seção 4.
 

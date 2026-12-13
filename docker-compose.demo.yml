@@ -1,0 +1,19 @@
+# Stack local do modo demonstração (F03). Sobrepõe o docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+# Os segredos abaixo são sintéticos, só para a máquina local: nunca os use numa demo publicada.
+services:
+  backend:
+    environment:
+      DEMO_MODE: "1"
+      IP_HASH_SECRET: f03-segredo-de-teste
+      # Com DEMO_MODE=1 o backend exige um segredo de pelo menos 32 caracteres e diferente do padrão.
+      JWT_SECRET_KEY: f03-jwt-segredo-de-teste-com-mais-de-32-caracteres
+      SIMILARITY_BACKEND: fuzzy
+      SIMILARITY_THRESHOLD: "0.55"
+      OPENAI_API_KEY: ""
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_DEMO: "1"
