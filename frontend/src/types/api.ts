@@ -30,6 +30,8 @@ export interface ChatAskResponse {
   sessao_encerrada?: boolean;
   aviso_encerramento?: string | null;
   contato?: string | null;
+  // Verdadeiro na reescrita de uma entrada inválida (F04): não é um "não encontrei" e não gasta pergunta.
+  invalida?: boolean;
 }
 
 export interface ChatSessionResponse {

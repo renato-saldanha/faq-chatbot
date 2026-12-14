@@ -73,6 +73,7 @@ O backend tem dois fluxos bem separados. O chat é público. Todo o resto exige 
 Chat (público)
   POST /api/chat/session                (só com DEMO_MODE=1) abre a sessão do carregamento da página
   POST /api/chat/ask                    rate limit de 10/min por IP; na demo, os limites de sessão, de IP e de minuto, no Postgres
+    → classificação da entrada (só na demo) vazia, repetida ou sem sentido: reescrita, sem busca nem OpenAI
     → ChatService.ask()
       → SimilarityService.find_best_match()   fuzzy | embedding | hybrid
         → FaqRepository                       Postgres / distância de cosseno no pgvector
@@ -179,6 +180,7 @@ Todas estão em [.env.example](.env.example).
 | `DEMO_QUESTIONS_PER_MINUTE` | Mensagens por IP numa janela deslizante de 60 s. Padrão `3` |
 | `DEMO_CYCLE_DAYS` | Duração, em dias, do ciclo de sessões de cada IP |
 | `DEMO_BLOCK_DAYS` | Duração, em dias, do bloqueio de um IP que tenta abrir sessão além do ciclo |
+| `DEMO_INVALID_ATTEMPTS_LIMIT` | Entradas inválidas (vazia, repetida ou sem sentido) de uma mesma sessão que bloqueiam o IP, na 3ª por padrão. Entrada inválida não consome pergunta nem chama a OpenAI. Padrão `3` |
 | `COOKIE_SECURE` | `true` por padrão. Use `false` só em HTTP local fora de localhost |
 | `CORS_ORIGINS` | Origens permitidas, separadas por vírgula. Padrão `http://localhost:3000` |
 

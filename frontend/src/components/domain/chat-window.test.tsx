@@ -189,6 +189,8 @@ const M_LIMITE_SESSAO = "Você chegou ao limite de 10 perguntas desta conversa. 
 const M_EXPIROU = "Sua conversa expirou. Recarregue a página para começar uma nova.";
 const M_RAPIDO = "Você está perguntando rápido demais. Aguarde alguns segundos e tente de novo.";
 const M_INDISPONIVEL = "O chat está indisponível no momento. Tente novamente em alguns minutos.";
+const M_ENTENDER =
+  'Não consegui entender sua mensagem. Escreva sua pergunta com palavras, por exemplo: "Como cancelo minha conta?"';
 const PROXIMA = "Como recupero minha senha?";
 
 function sessaoCriada(): ChatSessionResponse {
@@ -473,6 +475,71 @@ describe("ChatWindow no modo demonstração", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(M_BLOQUEIO);
     expect(screen.queryByPlaceholderText(/pergunta/i)).not.toBeInTheDocument();
     expect(mockedToastError).not.toHaveBeenCalled();
+  });
+
+  it("mostra o contador de perguntas restantes e o decrementa a cada resposta", async () => {
+    simularBackend({ pergunta: async () => respostaDemo({ perguntas_restantes: 9 }) });
+
+    renderChatWindow();
+    await aguardarSessaoPronta();
+    expect(screen.getByText("Perguntas restantes nesta conversa: 10")).toBeInTheDocument();
+    await askQuestion(PROXIMA);
+
+    expect(await screen.findByText("Perguntas restantes nesta conversa: 9")).toBeInTheDocument();
+    expect(screen.queryByText("Perguntas restantes nesta conversa: 10")).not.toBeInTheDocument();
+  });
+
+  it("mensagem inválida sem selo e com o contador igual", async () => {
+    simularBackend({
+      pergunta: async () =>
+        respostaDemo({
+          resposta: M_ENTENDER,
+          faq_item_id: null,
+          categoria: null,
+          score: null,
+          sem_resposta: true,
+          invalida: true,
+          perguntas_restantes: 10,
+        }),
+    });
+
+    renderChatWindow();
+    await aguardarSessaoPronta();
+    await askQuestion("😀😀😀");
+
+    expect(await screen.findByText(M_ENTENDER)).toBeInTheDocument();
+    expect(screen.queryByText("Sem resposta encontrada")).not.toBeInTheDocument();
+    expect(screen.getByText("Perguntas restantes nesta conversa: 10")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Digite sua pergunta...")).toBeEnabled();
+  });
+
+  it("um \"não encontrei\" de pergunta válida continua com o selo", async () => {
+    simularBackend({
+      pergunta: async () => respostaDemo({ sem_resposta: true, invalida: false, perguntas_restantes: 9 }),
+    });
+
+    renderChatWindow();
+    await aguardarSessaoPronta();
+    await askQuestion("Vocês vendem carros usados?");
+
+    expect(await screen.findByText("Sem resposta encontrada")).toBeInTheDocument();
+  });
+
+  it("403 na terceira entrada mostra o cartão", async () => {
+    simularBackend({
+      pergunta: async () => Promise.reject(erroDeApi(403, { bloqueado: true, mensagem: M_BLOQUEIO, contato: CONTATO })),
+    });
+
+    renderChatWindow();
+    await aguardarSessaoPronta();
+    await askQuestion("asudhasudhas");
+
+    const cartao = await screen.findByRole("alert");
+    expect(cartao.textContent).toBe(M_BLOQUEIO);
+    expect(within(cartao).getByRole("link")).toHaveAttribute("href", `mailto:${CONTATO}`);
+    expect(screen.queryByPlaceholderText(/pergunta/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(M_ENTENDER)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Perguntas restantes/)).not.toBeInTheDocument();
   });
 
   it("403 com corpo que não é o de bloqueio ainda mostra o cartão, sem inventar o e-mail", async () => {

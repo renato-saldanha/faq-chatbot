@@ -13,6 +13,7 @@ interface Message {
   role: "user" | "bot";
   text: string;
   semResposta?: boolean;
+  invalida?: boolean;
   erro?: string;
 }
 
@@ -46,7 +47,7 @@ export function ChatWindow() {
     onSuccess: (data) => {
       setMessages((prev) => [
         ...prev,
-        { role: "bot", text: data.resposta, semResposta: data.sem_resposta },
+        { role: "bot", text: data.resposta, semResposta: data.sem_resposta, invalida: data.invalida === true },
       ]);
       if (demo) {
         sessao.registrarResposta({
@@ -106,6 +107,7 @@ export function ChatWindow() {
   }
 
   const bloqueada = demo && sessao.estado === "bloqueada";
+  const mostraContador = demo && sessao.estado === "pronta" && sessao.perguntasRestantes !== null;
 
   return (
     <div className="chat-window">
@@ -130,7 +132,7 @@ export function ChatWindow() {
         )}
         {messages.map((m, i) => (
           <div key={i} className={`chat-bubble chat-bubble-${m.role}`}>
-            {m.semResposta && <span className="chat-badge">Sem resposta encontrada</span>}
+            {m.semResposta && !m.invalida && <span className="chat-badge">Sem resposta encontrada</span>}
             <p>{m.text}</p>
             {m.erro && <span className="chat-bubble-error">{m.erro}</span>}
           </div>
@@ -160,6 +162,7 @@ export function ChatWindow() {
           </button>
         </form>
       )}
+      {mostraContador && <p className="chat-counter">Perguntas restantes nesta conversa: {sessao.perguntasRestantes}</p>}
     </div>
   );
 }
