@@ -139,6 +139,21 @@ async def test_a_trava_da_sessao_serializa_duas_tentativas_de_conexoes_diferente
     assert sorted(totais) == [1, 2, 3]
 
 
+@pytest.mark.asyncio
+async def test_a_contagem_e_por_sessao_e_nao_por_ip(api: Api, fabrica_de_sessoes: Callable[[], AsyncSession]) -> None:
+    s1 = uuid.UUID((await api.criar_sessao()).json()["sessao_id"])
+    s2 = uuid.UUID((await api.criar_sessao()).json()["sessao_id"])
+
+    async def registrar(sessao_id: uuid.UUID) -> int:
+        async with fabrica_de_sessoes() as db:
+            repo = TentativasInvalidasRepository(db)
+            total = await repo.registrar(sessao_id, HASH_A, "vazia", "", T0)
+            await repo.commit()
+            return total
+
+    assert [await registrar(s1), await registrar(s1), await registrar(s2), await registrar(s1)] == [1, 2, 1, 3]
+
+
 # --- API-ORDER-01, API-ORDER-03 --------------------------------------------------------------------------------------
 
 

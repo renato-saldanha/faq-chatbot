@@ -28,6 +28,8 @@ JWT = "f03-jwt-segredo-de-teste-com-mais-de-32-caracteres"
 SEMENTE = 20261213
 LOG_DA_FALHA_AO_GRAVAR = "Falha ao registrar tentativa inválida"
 LOG_DA_FALHA_DO_BLOQUEIO = "Falha ao bloquear IP"
+LOG_DA_FALHA_DO_ENCERRAMENTO = "Falha ao encerrar a sessão depois da falha do bloqueio"
+LOG_DA_FALHA_DO_ROLLBACK = "Falha ao desfazer a transação das tentativas inválidas"
 
 
 class Mundo:
@@ -176,6 +178,23 @@ async def test_falha_ao_gravar_entrega_reescrita_sem_contar(caplog: pytest.LogCa
 
 
 @pytest.mark.asyncio
+async def test_falha_ao_gravar_e_ao_desfazer_ainda_entrega_a_reescrita_sem_hash_no_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    mundo = Mundo()
+    sessao = await mundo.abrir_sessao()
+    mundo.repo.erro_ao_registrar = _erro_de_banco()
+    mundo.repo.erro_no_rollback = _erro_de_banco()
+
+    with caplog.at_level(logging.DEBUG):
+        desfecho = await mundo.tratar(sessao, TipoEntradaInvalida.VAZIA)
+
+    assert desfecho == Reescrita(MENSAGEM_ENTRADA_INCOMPREENSIVEL)
+    assert LOG_DA_FALHA_AO_GRAVAR in caplog.text and LOG_DA_FALHA_DO_ROLLBACK in caplog.text
+    assert HASH_A not in caplog.text and str(sessao.id) not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_falha_ao_gravar_depois_da_falha_a_proxima_tentativa_volta_a_contar() -> None:
     mundo = Mundo()
     sessao = await mundo.abrir_sessao()
@@ -243,6 +262,8 @@ async def test_falha_do_bloqueio_e_do_encerramento_ainda_responde_sessao_encerra
 
     assert desfecho == SessaoEncerrada()
     assert LOG_DA_FALHA_DO_BLOQUEIO in caplog.text
+    assert LOG_DA_FALHA_DO_ENCERRAMENTO in caplog.text
+    assert HASH_A not in caplog.text and str(sessao.id) not in caplog.text
 
 
 # --- Regra 4: nenhum log leva IP nem hash ---------------------------------------------------------------------------

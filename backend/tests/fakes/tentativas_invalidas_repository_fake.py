@@ -27,12 +27,15 @@ class TentativasInvalidasRepositoryFalso:
     commits: int = 0
     rollbacks: int = 0
     erro_ao_registrar: BaseException | None = None
+    erro_no_rollback: BaseException | None = None
 
     async def commit(self) -> None:
         self.commits += 1
 
     async def rollback(self) -> None:
         self.rollbacks += 1
+        if self.erro_no_rollback is not None:
+            raise self.erro_no_rollback
 
     async def registrar(
         self, sessao_id: uuid.UUID, ip_hash: str, tipo: str, texto_normalizado: str, agora: datetime

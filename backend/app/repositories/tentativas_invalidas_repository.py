@@ -36,14 +36,17 @@ class TentativasInvalidasRepository:
         await self._session.execute(select(SessaoChat.id).where(SessaoChat.id == sessao_id).with_for_update())
         self._session.add(TentativaInvalida(sessao_id=sessao_id, ip_hash=ip_hash, tipo=tipo, criada_em=agora))
         await self._session.flush()
+        consulta = select(func.count()).select_from(TentativaInvalida).where(TentativaInvalida.sessao_id == sessao_id)
+        total = (await self._session.execute(consulta)).scalar_one()
+        # Depois da contagem de propósito: o UPDATE também trava a linha da sessão, e se viesse antes ele esconderia
+        # a falta da trava explícita acima (o teste de simultaneidade não perceberia a diferença).
         await self._session.execute(
             update(SessaoChat)
             .where(SessaoChat.id == sessao_id)
             .values(ultima_mensagem_normalizada=texto_normalizado)
             .execution_options(synchronize_session=False)
         )
-        consulta = select(func.count()).select_from(TentativaInvalida).where(TentativaInvalida.sessao_id == sessao_id)
-        return (await self._session.execute(consulta)).scalar_one()
+        return total
 
     async def listar_por_sessao(self, sessao_id: uuid.UUID) -> list[TentativaInvalida]:
         consulta = (
