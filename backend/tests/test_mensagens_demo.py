@@ -73,3 +73,18 @@ def test_constantes_de_erro() -> None:
     assert m.MENSAGEM_SESSAO_EXPIRADA == "Sua conversa expirou. Recarregue a página para começar uma nova."
     assert m.MENSAGEM_RAPIDO_DEMAIS == ("Você está perguntando rápido demais. Aguarde alguns segundos e tente de novo.")
     assert m.MENSAGEM_CHAT_INDISPONIVEL == "O chat está indisponível no momento. Tente novamente em alguns minutos."
+
+
+def test_mensagens_de_reescrita_da_entrada_invalida() -> None:
+    assert m.MENSAGEM_ENTRADA_INCOMPREENSIVEL == (
+        "Não consegui entender sua mensagem. Escreva sua pergunta com palavras, "
+        'por exemplo: "Como cancelo minha conta?"'
+    )
+    assert m.MENSAGEM_ENTRADA_REPETIDA == ("Você acabou de enviar essa mesma pergunta. Tente escrever de outro jeito.")
+
+
+def test_mensagens_de_reescrita_nao_trazem_numero_nem_contagem() -> None:
+    # Regra 7: a resposta nunca revela a contagem de tentativas
+    for texto in (m.MENSAGEM_ENTRADA_INCOMPREENSIVEL, m.MENSAGEM_ENTRADA_REPETIDA):
+        assert not re.search(r"\d", texto)
+        assert not re.search(r"tentativa|restam|restante|bloque", texto.lower())

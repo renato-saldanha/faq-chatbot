@@ -78,6 +78,7 @@ def mundo(ligar_modo_demo) -> Mundo:
         score=1.0,
     )
     classificador = AsyncMock()
+    classificador.classificar.return_value = None  # entrada válida: segue para a reserva e a busca
     app.dependency_overrides[get_limites_demo_service] = lambda: montar_servico(repo, relogio, settings)
     app.dependency_overrides[get_chat_service] = lambda: chat
     app.dependency_overrides[get_classificador_entrada] = lambda: classificador
@@ -206,7 +207,9 @@ def test_ask_primeira_pergunta_traz_os_campos_do_modo_demo(mundo: Mundo) -> None
         "sessao_encerrada",
         "aviso_encerramento",
         "contato",
+        "invalida",
     }
+    assert corpo["invalida"] is False
     assert (corpo["perguntas_restantes"], corpo["sessao_encerrada"]) == (9, False)
     assert (corpo["aviso_encerramento"], corpo["contato"]) == (None, None)
     sessao = mundo.repo.sessoes[uuid.UUID(sessao_id)]

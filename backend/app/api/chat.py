@@ -15,11 +15,22 @@ from app.rate_limit import limiter
 from app.repositories.faq_repository import FaqRepository
 from app.repositories.interacao_repository import InteracaoRepository
 from app.repositories.limites_demo_repository import LimitesDemoRepository
+from app.repositories.tentativas_invalidas_repository import TentativasInvalidasRepository
 from app.services.chat_service import ChatResponse, ChatService
-from app.services.classificador_entrada import ClassificadorEntrada, get_classificador_entrada
+from app.services.classificador_entrada import (
+    ClassificadorEntrada,
+    TipoEntradaInvalida,
+    get_classificador_entrada,
+)
 from app.services.client_ip import get_client_ip, hash_client_ip
 from app.services.clock import Clock, get_clock
-from app.services.limites_demo_service import BloqueioInfo, LimitesDemoService
+from app.services.entradas_invalidas_service import (
+    Bloqueado,
+    EntradasInvalidasService,
+    Reescrita,
+    SessaoEncerrada,
+)
+from app.services.limites_demo_service import BloqueioInfo, LimitesDemoService, SessaoChatInfo
 from app.services.mensagens_demo import (
     MENSAGEM_CHAT_INDISPONIVEL,
     MENSAGEM_RAPIDO_DEMAIS,
@@ -41,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
-__all__ = ["get_classificador_entrada", "router"]
+__all__ = ["get_classificador_entrada", "get_entradas_invalidas_service", "router"]
 
 
 @lru_cache
@@ -101,6 +112,8 @@ class ChatAskDemoResponse(ChatResponse):
     sessao_encerrada: bool
     aviso_encerramento: str | None
     contato: str | None
+    # Verdadeiro na reescrita de uma entrada inválida (PRD §6 F04); toda resposta da demo traz o campo.
+    invalida: bool = False
 
 
 def get_interacao_repository(session: AsyncSession = Depends(get_db_session)) -> InteracaoRepository:
@@ -121,6 +134,15 @@ def get_limites_demo_service(
     clock: Clock = Depends(get_clock),
 ) -> LimitesDemoService:
     return LimitesDemoService(LimitesDemoRepository(session), clock, settings)
+
+
+def get_entradas_invalidas_service(
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    clock: Clock = Depends(get_clock),
+    limites: LimitesDemoService = Depends(get_limites_demo_service),
+) -> EntradasInvalidasService:
+    return EntradasInvalidasService(TentativasInvalidasRepository(session), limites, clock, settings)
 
 
 def _modo_demo_ligado() -> bool:
@@ -166,15 +188,48 @@ async def criar_sessao(
     return ChatSessionResponse(sessao_id=resultado.sessao_id, perguntas_restantes=resultado.perguntas_restantes)
 
 
+async def _responder_entrada_invalida(
+    tipo: TipoEntradaInvalida,
+    body: ChatAskRequest,
+    sessao: SessaoChatInfo,
+    settings: Settings,
+    service: LimitesDemoService,
+    entradas_invalidas: EntradasInvalidasService,
+) -> ChatAskDemoResponse | JSONResponse:
+    """Efeito da entrada inválida (PRD §6 F04): reescrita (200), bloqueio (403) ou sessão encerrada (410).
+
+    Não reserva pergunta, não cria interação e não chama a busca: a resposta repete o contador que a sessão já tinha.
+    """
+    desfecho = await entradas_invalidas.tratar(tipo, normalize_text(body.pergunta), sessao)
+    if isinstance(desfecho, Bloqueado):
+        return await _resposta_de_bloqueio(service)
+    if isinstance(desfecho, SessaoEncerrada):
+        raise HTTPException(status_code=410, detail=MENSAGEM_SESSAO_EXPIRADA)
+    assert isinstance(desfecho, Reescrita)
+    return ChatAskDemoResponse(
+        resposta=desfecho.mensagem,
+        faq_item_id=None,
+        categoria=None,
+        sem_resposta=True,
+        score=None,
+        perguntas_restantes=settings.demo_questions_per_session - sessao.perguntas_respondidas,
+        sessao_encerrada=False,
+        aviso_encerramento=None,
+        contato=None,
+        invalida=True,
+    )
+
+
 async def _perguntar_no_modo_demo(
     request: Request,
     body: ChatAskRequest,
     settings: Settings,
     service: LimitesDemoService,
     classificador: ClassificadorEntrada,
+    entradas_invalidas: EntradasInvalidasService,
     chat_service: ChatService,
 ) -> ChatAskDemoResponse | JSONResponse:
-    """Ordem de verificações do PRD §6 F03: 403, 410, 429, gancho de F04, reserva da pergunta e busca."""
+    """Ordem de verificações do PRD §6: 403, 410, 429 (F03), classificação (F04), reserva da pergunta e busca."""
     ip_hash = _ip_hash(request, settings)
     if await service.verificar_bloqueio(ip_hash) is not None:
         return await _resposta_de_bloqueio(service)
@@ -183,7 +238,9 @@ async def _perguntar_no_modo_demo(
         raise HTTPException(status_code=410, detail=MENSAGEM_SESSAO_EXPIRADA)
     if not await service.registrar_mensagem_no_minuto(ip_hash):
         raise HTTPException(status_code=429, detail=MENSAGEM_RAPIDO_DEMAIS)
-    await classificador.classificar(body.pergunta, sessao)
+    tipo = await classificador.classificar(body.pergunta, sessao)
+    if tipo is not None:
+        return await _responder_entrada_invalida(tipo, body, sessao, settings, service, entradas_invalidas)
     respondidas = await service.reservar_pergunta(sessao.id, normalize_text(body.pergunta))
     if respondidas is None:  # corrida com outra requisição da mesma sessão
         raise HTTPException(status_code=410, detail=MENSAGEM_SESSAO_EXPIRADA)
@@ -227,7 +284,10 @@ async def ask(
     settings: Settings = Depends(get_settings),
     service: LimitesDemoService = Depends(get_limites_demo_service),
     classificador: ClassificadorEntrada = Depends(get_classificador_entrada),
+    entradas_invalidas: EntradasInvalidasService = Depends(get_entradas_invalidas_service),
 ) -> ChatResponse | ChatAskDemoResponse | JSONResponse:
     if not settings.demo_mode:
         return await chat_service.ask(body.pergunta)
-    return await _perguntar_no_modo_demo(request, body, settings, service, classificador, chat_service)
+    return await _perguntar_no_modo_demo(
+        request, body, settings, service, classificador, entradas_invalidas, chat_service
+    )

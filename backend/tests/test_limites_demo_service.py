@@ -473,3 +473,36 @@ async def test_falha_ao_desfazer_nao_mascara_o_erro_original() -> None:
 
     with pytest.raises(TimeoutError):
         await service.criar_sessao(HASH_A)
+
+
+@pytest.mark.asyncio
+async def test_encerrar_sessao_encerra_so_a_sessao_e_nao_bloqueia() -> None:
+    # F04, D-14: a operação de bloqueio falhou, então a sessão é encerrada sem bloqueio e sem tocar no ciclo
+    service, repo, relogio = _montar()
+    sessao = await _criar(service)
+    relogio.advance(timedelta(minutes=5))
+
+    await service.encerrar_sessao(sessao.sessao_id)
+
+    assert repo.sessoes[sessao.sessao_id].encerrada_em == T0 + timedelta(minutes=5)
+    assert repo.bloqueios == []
+    assert repo.ciclos[0].fim == T0 + DIAS_7
+    assert await service.carregar_sessao_ativa(sessao.sessao_id, HASH_A) is None
+
+
+@pytest.mark.asyncio
+async def test_encerrar_sessao_que_falha_desfaz_e_propaga() -> None:
+    service, repo, _ = _montar()
+    sessao = await _criar(service)
+    commits = repo.commits
+
+    async def quebra(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("banco caiu")
+
+    repo.encerrar_sessao = quebra  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="banco caiu"):
+        await service.encerrar_sessao(sessao.sessao_id)
+
+    assert repo.commits == commits
+    assert repo.rollbacks == 1

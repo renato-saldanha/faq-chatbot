@@ -203,6 +203,7 @@ class TestConfiguracaoDoModoDemonstracao:
             "DEMO_QUESTIONS_PER_MINUTE",
             "DEMO_CYCLE_DAYS",
             "DEMO_BLOCK_DAYS",
+            "DEMO_INVALID_ATTEMPTS_LIMIT",
             "DEMO_CONTACT_EMAIL",
             "IP_HASH_SECRET",
         ):
@@ -215,6 +216,7 @@ class TestConfiguracaoDoModoDemonstracao:
         assert settings.demo_questions_per_minute == 3
         assert settings.demo_cycle_days == 7
         assert settings.demo_block_days == 7
+        assert settings.demo_invalid_attempts_limit == 3
         assert settings.demo_contact_email == "ranalisesaldanha@gmail.com"
         assert settings.ip_hash_secret == ""
 
@@ -224,6 +226,7 @@ class TestConfiguracaoDoModoDemonstracao:
         monkeypatch.setenv("DEMO_QUESTIONS_PER_MINUTE", "4")
         monkeypatch.setenv("DEMO_CYCLE_DAYS", "3")
         monkeypatch.setenv("DEMO_BLOCK_DAYS", "9")
+        monkeypatch.setenv("DEMO_INVALID_ATTEMPTS_LIMIT", "5")
         monkeypatch.setenv("DEMO_CONTACT_EMAIL", "contato.teste@exemplo.test")
         monkeypatch.setenv("IP_HASH_SECRET", "segredo-sintetico")
 
@@ -231,6 +234,7 @@ class TestConfiguracaoDoModoDemonstracao:
 
         assert (settings.demo_sessions_per_ip, settings.demo_questions_per_session) == (5, 20)
         assert (settings.demo_questions_per_minute, settings.demo_cycle_days, settings.demo_block_days) == (4, 3, 9)
+        assert settings.demo_invalid_attempts_limit == 5
         assert settings.demo_contact_email == "contato.teste@exemplo.test"
         assert settings.ip_hash_secret == "segredo-sintetico"
 
@@ -242,6 +246,7 @@ class TestConfiguracaoDoModoDemonstracao:
             "demo_questions_per_minute",
             "demo_cycle_days",
             "demo_block_days",
+            "demo_invalid_attempts_limit",
         ],
     )
     @pytest.mark.parametrize("valor", [0, -1, -30])

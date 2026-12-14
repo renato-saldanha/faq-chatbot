@@ -153,12 +153,13 @@ async def test_quatro_perguntas_simultaneas_a_contagem_bate_com_as_respostas_200
 
 @pytest.mark.asyncio
 async def test_perguntas_da_mesma_sessao_alem_do_limite_nunca_passam_de_10(api: Api) -> None:
-    # corrida pela reserva: 3 perguntas por minuto, 10 por sessão. Rodadas de 3 com o relógio andando.
+    # corrida pela reserva: 3 perguntas por minuto, 10 por sessão. Rodadas de 3 com o relógio andando. As rodadas
+    # seguidas não repetem texto (F04: o texto igual ao da mensagem anterior viraria entrada inválida, sem reserva).
     sessao_id = (await api.criar_sessao()).json()["sessao_id"]
     aceitas = 0
     for rodada in range(6):
         api.relogio.advance(timedelta(seconds=61))
-        respostas = await asyncio.gather(*(api.perguntar(sessao_id, Q[(rodada + i) % 10]) for i in range(3)))
+        respostas = await asyncio.gather(*(api.perguntar(sessao_id, Q[(3 * rodada + i) % len(Q)]) for i in range(3)))
         aceitas += sum(r.status_code == 200 for r in respostas)
         assert {r.status_code for r in respostas} <= {200, 410}
     assert aceitas == 10

@@ -1,7 +1,8 @@
 """Infraestrutura dos testes com Postgres real (spec da F03, Assumption 18).
 
 Sem TEST_DATABASE_URL, tudo aqui é pulado com o motivo. Com ela, a base de teste é recriada do zero (schema público
-apagado), recebe `alembic upgrade head` e o seed versionado, e as tabelas da F03 são esvaziadas antes de cada teste.
+apagado), recebe `alembic upgrade head` e o seed versionado, e as tabelas da F03 e da F04 são esvaziadas antes de
+cada teste.
 O teste apaga o schema: o host precisa ser local, o nome do banco precisa ter `test` como palavra (`faq_test`) e a URL
 não pode ter parâmetros na query, que trocam o host ou o banco da conexão.
 """
@@ -27,7 +28,7 @@ from app.config import Settings
 RAIZ_DO_BACKEND = Path(__file__).resolve().parents[2]
 HOSTS_LOCAIS = {"127.0.0.1", "localhost", "::1"}
 PALAVRAS_DE_BANCO_DE_TESTE = {"test", "tests", "teste", "testes"}
-TABELAS_F03 = "mensagem_ip, bloqueio_ip, sessao_chat, ciclo_sessao"
+TABELAS_F03 = "tentativa_invalida, mensagem_ip, bloqueio_ip, sessao_chat, ciclo_sessao"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
