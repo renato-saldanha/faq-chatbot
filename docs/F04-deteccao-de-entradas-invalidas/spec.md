@@ -15,6 +15,7 @@
   - Bloqueio na 3ª entrada inválida da sessão (`DEMO_INVALID_ATTEMPTS_LIMIT=3`), com resposta 403 e a mensagem de bloqueio da F03.
   - Tratamento das falhas do PRD: falha ao gravar a tentativa e falha da operação de bloqueio.
   - Frontend: a mensagem de reescrita aparece como mensagem do bot, sem o selo "Sem resposta encontrada", e o contador não muda.
+  - Frontend: o indicador "Perguntas restantes nesta conversa: N", em uma linha abaixo do campo de digitação, lido de `perguntasRestantes` (o contador que a F03 já guarda, sem endpoint novo). Ele estava em Deferred na spec da F03 e foi mantido nesta feature por decisão do dono em 2026-12-14 (D-23).
   - Conjunto de 10 entradas sem sentido versionado com os testes, e verificação das 60 perguntas legítimas da F01.
   - Variável nova no `.env.example` e na tabela de variáveis do README.
 - **Input contracts (Consumes, F03):**
@@ -82,7 +83,7 @@ graph TD
 | D-10 | As 10 entradas sem sentido ficam em `backend/tests/fakes/entradas_sem_sentido.json`, na mesma pasta das entradas estáticas de teste da F01 | contrato da F01 (`backend/tests/fakes/`); probe P3 | decided | PRD §6 F04 |
 | D-11 | A entrada inválida responde 200 com o corpo da demo e mais `invalida: true`: `sem_resposta: true`, item, categoria e score nulos, `perguntas_restantes` sem mudança, `sessao_encerrada: false`, sem aviso nem contato. As respostas válidas da demo passam a ter `invalida: false`. Fora da demo o corpo não muda | PRD §6 F04 (Efeito) | decided | PRD §6 F03, F04 |
 | D-12 | As tentativas ficam na tabela `tentativa_invalida` (migration `0005`), sem o texto da mensagem. A gravação trava a linha da sessão (`SELECT ... FOR UPDATE`), grava a tentativa e a última mensagem e conta as tentativas da sessão numa transação, então requisições simultâneas não passam do limite | Regra 5; PRD §6 F04 Provides | decided | PRD §6 F03, F04 |
-| D-13 | Falha ao gravar a tentativa: a transação é desfeita (nem tentativa nem última mensagem), o log registra `Falha ao registrar tentativa inválida` com a stack e sem IP nem hash, e a resposta de reescrita é entregue | PRD §6 F04 Error Handling; Regra 4 | decided | PRD §6 F04 |
+| D-13 | Falha ao gravar a tentativa: a transação é desfeita (nem tentativa nem última mensagem), o log registra `Falha ao registrar tentativa inválida` com a stack e sem IP nem hash (a mensagem do erro do Postgres lista a linha recusada, com o hash: `install_ip_hash_redaction` troca todo hexadecimal de 64 caracteres por `[hash-redigido]` em qualquer registro de log, mensagem ou pilha, com `DEMO_MODE=1`), e a resposta de reescrita é entregue | PRD §6 F04 Error Handling; Regra 4 | decided | PRD §6 F04 |
 | D-14 | Falha da operação de bloqueio: o log registra `Falha ao bloquear IP`, a sessão é encerrada numa operação separada (`LimitesDemoService.encerrar_sessao`, acrescentado à interface da F03) e a resposta é 410 com a mensagem de conversa expirada. "A tentativa seguinte de criar sessão volta a avaliar o bloqueio" quer dizer que ela segue as regras da F03 sem nenhum bloqueio gravado | PRD §6 F04 Error Handling | assumed | PRD §6 F03, F04 |
 | D-15 | No frontend, a mensagem com `invalida: true` aparece sem o selo "Sem resposta encontrada", porque ela não é um "não encontrei". O 403 de uma pergunta já mostra o cartão de bloqueio (F03, `UI-BLOCK-03`) | PRD §6 F04 Experience 1, 4; `frontend/src/components/domain/chat-window.tsx` | assumed | PRD §6 F04 Experience |
 | D-16 | O cache da F02 fica atrás da busca. O contrato prova "nenhuma chamada à OpenAI nem ao cache" pelo log vazio do dublê da OpenAI e pela ausência de interação: a busca não é alcançada. A F02 está fora do fecho de dependências da F04 | PRD §6 F02, F04; PRD §8 | decided | PRD §8 |
@@ -92,6 +93,7 @@ graph TD
 | D-20 | Quality gates: os 9 da F03 (lint, formatação, tipos e testes do backend; lint, tipos, testes e build do frontend; e2e) | `CLAUDE.md` §Comandos; contrato da F03 | decided | — |
 | D-21 | Nível `medium`. Zonas vermelhas: Entradas inválidas; Limites por IP e bloqueio; Privacidade do IP | `.claude/rules/zonas-vermelhas.md` | decided | — |
 | D-22 | A spec é commitada na branch da feature `feat/F04-deteccao-de-entradas-invalidas` | Regra 16 | decided | — |
+| D-23 | O indicador "Perguntas restantes nesta conversa: N" (linha abaixo do campo de digitação, lido de `perguntasRestantes`, o contador que a F03 já guarda) é entregue nesta feature. A spec da F03 o deixou em Deferred (Core only); em 2026-12-14 o dono decidiu mantê-lo na F04. Não muda o contrato nem o PRD; a entrada inválida não consome pergunta, então o número não muda nela (Experience 1) | Decisão do dono em 2026-12-14; `docs/F03-sessoes-e-limites-de-uso-por-ip/spec.md` §1 (Deferred) | decided | F03 |
 
 **Project rules applied**
 
@@ -150,13 +152,16 @@ Script: `docs/F04-deteccao-de-entradas-invalidas/probes/sondas.py`, executado de
 | `backend/alembic/versions/0005_tentativas_invalidas.py` | New | Migration | Cria a tabela e os índices; a descida a apaga |
 | `backend/app/config.py` | Modified | Configuração | `demo_invalid_attempts_limit: int = Field(default=3, ge=1)` (`DEMO_INVALID_ATTEMPTS_LIMIT`) |
 | `backend/app/api/chat.py` | Modified | Rota | `invalida` em `ChatAskDemoResponse`; trata o desfecho da classificação (200, 403 ou 410) |
+| `backend/app/logging_privacy.py` | Modified | Privacidade do log | `install_ip_hash_redaction`: guarda na fábrica de registros que tira o hash do IP da mensagem e da pilha de todo log, também do erro do Postgres (D-13; Regra 4) |
+| `backend/app/main.py` | Modified | Ligação | Liga a guarda do hash com `DEMO_MODE=1`, junto da redação do log de acesso |
 
 **Frontend:**
 
 | File Path | New/Modified | Purpose | Key Responsibilities |
 |-----------|--------------|---------|---------------------|
 | `frontend/src/types/api.ts` | Modified | Tipos | `invalida?: boolean` na resposta de `/ask` |
-| `frontend/src/components/domain/chat-window.tsx` | Modified | Janela de chat | Mensagem com `invalida: true` sem o selo "Sem resposta encontrada" |
+| `frontend/src/components/domain/chat-window.tsx` | Modified | Janela de chat | Mensagem com `invalida: true` sem o selo "Sem resposta encontrada"; indicador "Perguntas restantes nesta conversa: N" abaixo do campo de digitação, só no modo demonstração com a sessão pronta, lido de `perguntasRestantes` (D-23) |
+| `frontend/src/app/globals.css` | Modified | Estilo | Classe `.chat-counter` do indicador de perguntas restantes (D-23) |
 | `frontend/e2e/demo/entradas-invalidas.spec.ts` | New | E2E da demo | Três entradas inválidas levam ao cartão de bloqueio |
 
 **Database:**

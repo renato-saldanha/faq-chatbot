@@ -10,7 +10,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.api import auth, chat, faq, metrics
 from app.config import DemoConfigError, get_settings, validate_demo_settings
-from app.logging_privacy import install_access_log_redaction
+from app.logging_privacy import install_access_log_redaction, install_ip_hash_redaction
 from app.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ except DemoConfigError as erro:
     raise
 if get_settings().demo_mode:
     install_access_log_redaction()
+    install_ip_hash_redaction()
 
 
 @asynccontextmanager
