@@ -196,6 +196,15 @@ class LimitesDemoService:
             await self._desfazer()
             raise
 
+    async def encerrar_sessao(self, sessao_id: uuid.UUID) -> None:
+        """Encerra só a sessão, sem bloqueio nem mexer no ciclo (F04: a operação de bloqueio falhou, PRD §6 F04)."""
+        try:
+            await self._repo.encerrar_sessao(sessao_id, self._clock.now())
+            await self._repo.commit()
+        except Exception:
+            await self._desfazer()
+            raise
+
     async def bloquear_ip(self, ip_hash: str, motivo: str, sessao_id: uuid.UUID) -> BloqueioInfo:
         """Bloqueia o IP por `DEMO_BLOCK_DAYS` dias e encerra a sessão e o ciclo abertos (F04, 3ª entrada inválida).
 

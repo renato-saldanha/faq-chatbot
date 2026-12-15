@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     demo_questions_per_minute: int = Field(default=3, ge=1)
     demo_cycle_days: int = Field(default=7, ge=1)
     demo_block_days: int = Field(default=7, ge=1)
+    # Entradas inválidas por sessão que bloqueiam o IP (PRD §6 F04; limites-criticos.md).
+    demo_invalid_attempts_limit: int = Field(default=3, ge=1)
     demo_contact_email: str = "ranalisesaldanha@gmail.com"
     # Chave do HMAC que identifica o IP no banco (Regra 4). Obrigatória com DEMO_MODE=1 (validate_demo_settings).
     ip_hash_secret: str = ""

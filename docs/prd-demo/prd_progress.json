@@ -51,13 +51,13 @@
       "dependencies": [
         "F03"
       ],
-      "status": "pending",
-      "cycles": 0,
+      "status": "done",
+      "cycles": 1,
       "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-04T18:45:11Z",
-      "completed_at": null
+      "report_path": "docs/F04-deteccao-de-entradas-invalidas/eval-report-2026-12-14T06-26-46Z.md",
+      "started_at": "2026-12-14T04:16:23Z",
+      "updated_at": "2026-12-14T06:58:00Z",
+      "completed_at": "2026-12-14T06:39:35Z"
     },
     "F05": {
       "name": "Verificação da demo no ar e documentação",

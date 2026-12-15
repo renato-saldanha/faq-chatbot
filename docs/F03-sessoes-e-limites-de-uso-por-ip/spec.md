@@ -26,8 +26,9 @@
 - Input contracts: nenhum (F03 não tem bloco Consumes).
 
 **Deferred (Full Scope additions, fora do Core):**
-- Indicador "Perguntas restantes nesta conversa: N" na tela do chat, e os passos 2 e 3 do Experience que mostram e decrementam esse contador. O campo `perguntas_restantes` da API continua incluído.
 - Criação da chave da OpenAI e alteração das variáveis da Vercel, feitas pelo dono do projeto, fora do produto (o plano lista em Prerequisites o que precisa estar definido no deploy).
+
+**Fora do Deferred, entregue na F04:** o indicador "Perguntas restantes nesta conversa: N" na tela do chat (os passos 2 e 3 do Experience que mostram e decrementam o contador), por decisão do dono em 2026-12-14 (`docs/F04-deteccao-de-entradas-invalidas/spec.md` §3, D-23). Esta feature segue sem a tela do contador; o campo `perguntas_restantes` da API continua incluído e é o que a F04 lê.
 
 **Excluded (PRD §7):** captcha, cadastro ou login no chat; identificação por usuário; informar a duração do bloqueio; desbloqueio manual pelo painel; expurgo automático dos registros de sessão, bloqueio e tentativas inválidas.
 
@@ -46,7 +47,7 @@
 ### Fluxos de UX (PRD Experience, Core)
 
 1. Ao abrir a página com `NEXT_PUBLIC_DEMO=1`, o campo de pergunta fica desabilitado com o placeholder "Preparando o chat...". O botão "Enviar" e as sugestões também ficam desabilitados. A página chama `POST /api/chat/session` uma única vez. A meta de tempo é de até 2 s, mas ela não é verificada no contrato.
-2. Com 201, o campo é liberado com o placeholder atual "Digite sua pergunta...". O contador na tela fica para depois (Deferred).
+2. Com 201, o campo é liberado com o placeholder atual "Digite sua pergunta...". O indicador do contador na tela não é desta feature: foi entregue na F04, por decisão do dono em 2026-12-14 (ver Deferred).
 3. Com 429 numa pergunta, a bolha da pergunta mostra "Você está perguntando rápido demais. Aguarde alguns segundos e tente de novo." e o campo volta a ficar habilitado.
 4. Na resposta que encerra a sessão, a bolha do bot mostra a resposta e, abaixo das mensagens, aparece o `aviso_encerramento`: o de limite da conversa, ou o de limite da demonstração com o e-mail como link `mailto:`. A digitação fica desabilitada.
 5. Com 403 (na criação da sessão ou numa pergunta), o formulário é substituído pelo cartão de bloqueio com a `mensagem` do backend e o `contato` como link `mailto:`.
@@ -108,7 +109,7 @@ graph TD
 
 Cada item abaixo é uma decisão que o PRD não fixou. Entre parênteses está a linha da Auto-Accept Policy que a produziu. Todas podem ser revistas pelo dono do projeto.
 
-1. **Escopo Core only** (Scope). O indicador "Perguntas restantes nesta conversa: N" ficou em Deferred. O campo `perguntas_restantes` da API continua.
+1. **Escopo Core only** (Scope). O indicador "Perguntas restantes nesta conversa: N" ficou em Deferred nesta feature e foi entregue na F04, por decisão do dono em 2026-12-14 (`docs/F04-deteccao-de-entradas-invalidas/spec.md` §3, D-23). O campo `perguntas_restantes` da API continua.
 2. **Corpo do 429 do modo demonstração** é `{"detail": "Você está perguntando rápido demais. Aguarde alguns segundos e tente de novo."}`, o mesmo texto da bolha (Partial PRD specifications).
 3. **Corpo do 410** é `{"detail": "Sua conversa expirou. Recarregue a página para começar uma nova."}` e o **do 503** é `{"detail": "O chat está indisponível no momento. Tente novamente em alguns minutos."}` (Partial PRD specifications).
 4. **Campos extras na resposta de `/ask` no modo demonstração:** `aviso_encerramento` (texto ou `null`) e `contato` (e-mail ou `null`, preenchido só quando a sessão encerrada era a última disponível). "Ainda tem sessão no ciclo" significa que uma criação de sessão naquele momento seria aceita: sem bloqueio ativo e com ciclo expirado, ausente ou com vaga (Technical decisions with a clear recommendation).

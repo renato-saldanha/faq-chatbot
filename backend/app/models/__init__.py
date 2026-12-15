@@ -7,6 +7,7 @@ from app.models.faq_parafrase import FaqParafrase
 from app.models.interacao import Interacao
 from app.models.mensagem_ip import MensagemIp
 from app.models.sessao_chat import SessaoChat
+from app.models.tentativa_invalida import TentativaInvalida
 
 __all__ = [
     "Base",
@@ -18,4 +19,5 @@ __all__ = [
     "Interacao",
     "MensagemIp",
     "SessaoChat",
+    "TentativaInvalida",
 ]
